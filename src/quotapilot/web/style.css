@@ -192,9 +192,9 @@ main {padding:18px 0 28px}
 .credit-pill .icon {width:12px;height:12px}
 .guard-note {display:block;color:var(--gold);margin-top:2px}
 .card-head {gap:10px}
-.avatar {display:grid;place-items:center;flex:none;width:35px;height:35px;border-radius:11px;
-  box-shadow:0 0 0 1px var(--line),inset 0 1px 0 #fff2;color:white}
-.avatar svg {width:91%}
+.avatar {display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;padding:6px;
+  box-shadow:0 0 0 1px var(--line),inset 0 1px 0 #fff2;color:white;overflow:hidden}
+.avatar img,.avatar svg {width:100%;height:100%;object-fit:contain;display:block}
 .avatar .icon {width:22px;height:22px}
 .card-name {flex:1;min-width:0}
 .card-name h3,.caption,.card-foot>span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

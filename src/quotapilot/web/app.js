@@ -228,48 +228,15 @@ function chart() {
 }
 
 function brandMark(text) {
+  if (text.includes('antigravity') || text.includes('agy')) return { color: '#ffffff', src: '/icons/antigravity.svg' }
+  if (text.includes('claude')) return { color: '#fff7f2', src: '/icons/claude.svg' }
+  if (text.includes('deepseek')) return { color: '#eef3ff', src: '/icons/deepseek.svg' }
+  if (text.includes('grok')) return { color: '#0d1017', src: '/icons/grok.svg' }
   if (text.includes('codex') || text.includes('openai') || text.includes('chatgpt') || text.includes('gpt')) {
-    return {
-      color: '#111622',
-      svg: '<path fill="#fff" d="M16.95 10.7a4.68 4.68 0 0 0-.4-3.85 4.74 4.74 0 0 0-5.1-2.27 4.74 4.74 0 0 0-3.57-1.6 4.74 4.74 0 0 0-4.53 3.29 4.74 4.74 0 0 0-3.17 2.3 4.74 4.74 0 0 0 .58 5.56 4.68 4.68 0 0 0 .4 3.85 4.74 4.74 0 0 0 5.1 2.27 4.74 4.74 0 0 0 3.57 1.6 4.74 4.74 0 0 0 4.53-3.29 4.74 4.74 0 0 0 3.17-2.3 4.74 4.74 0 0 0-.58-5.56ZM11.83 20.6a3.51 3.51 0 0 1-2.26-.82l.11-.06 3.76-2.17a.61.61 0 0 0 .31-.53v-5.3l1.59.92a.06.06 0 0 1 .03.04v4.39a3.53 3.53 0 0 1-3.54 3.53ZM4.22 17.35a3.5 3.5 0 0 1-.42-2.37l.11.07 3.76 2.17a.61.61 0 0 0 .61 0l4.59-2.65v1.84a.06.06 0 0 1-.02.04l-3.8 2.2a3.53 3.53 0 0 1-4.83-1.3Zm-.99-8.21a3.51 3.51 0 0 1 1.85-1.55v4.48a.61.61 0 0 0 .31.53l4.59 2.65-1.59.92a.06.06 0 0 1-.05 0L4.54 13.97a3.53 3.53 0 0 1-1.31-4.83Zm13.06 3.04-4.59-2.65 1.59-.92a.06.06 0 0 1 .05 0l3.8 2.2a3.53 3.53 0 0 1-.55 6.37v-4.47a.61.61 0 0 0-.3-.53Zm1.58-2.38-.11-.07-3.76-2.17a.61.61 0 0 0-.61 0l-4.59 2.65V8.37a.06.06 0 0 1 .02-.04l3.8-2.2a3.53 3.53 0 0 1 5.25 3.67ZM7.91 12.97l-1.59-.92a.06.06 0 0 1-.03-.04V7.62a3.53 3.53 0 0 1 5.8-2.71l-.11.06-3.76 2.17a.61.61 0 0 0-.31.53v5.3Zm.86-1.86 2.05-1.18 2.04 1.18v2.36l-2.04 1.18-2.05-1.18v-2.36Z" transform="translate(6 5.5) scale(1)"/>',
-    }
+    return { color: '#101622', src: '/icons/openai.svg' }
   }
-  if (text.includes('grok')) {
-    return {
-      color: '#0e1017',
-      svg: '<path fill="#fff" d="M14.2 14.9 22.8 8.7l1.2 1.7-7.7 5.5a6.8 6.8 0 0 1 5.4 6.6 6.9 6.9 0 1 1-11.2-5.4L8.6 14.5A9.4 9.4 0 1 0 26.8 18a9.2 9.2 0 0 0-2-5.8l3.5-2.5-1.3-1.8-4.1 2.9A9.3 9.3 0 0 0 8.5 13.7l2.1 2.8a6.9 6.9 0 0 1 3.6-1.6Z"/>',
-    }
-  }
-  if (text.includes('claude')) {
-    return {
-      color: '#d97757',
-      svg: Array.from({length:12},(_,i)=>`<rect x="16.6" y="5" width="2.8" height="9.2" rx="1.4" fill="#fff" transform="rotate(${i*30} 18 18)"/>`).join(''),
-    }
-  }
-  if (text.includes('antigravity') || text.includes('agy')) {
-    return {
-      color: '#eef3ff',
-      svg: '<defs><linearGradient id="agBrand" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3b82f6"/><stop offset="1" stop-color="#6366f1"/></linearGradient></defs><path d="M8.5 27.5 18 7l9.5 20.5" stroke="url(#agBrand)" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M12.5 21.5c3.5-2 7.5-2 11 0" stroke="#06b6d4" stroke-width="3" stroke-linecap="round" fill="none"/>',
-    }
-  }
-  if (text.includes('google') || text.includes('gemini')) {
-    if (text.includes('gemini') && !text.includes('developer')) {
-      return {
-        color: '#0f172a',
-        svg: '<defs><linearGradient id="gemG" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4285f4"/><stop offset=".5" stop-color="#9b72cb"/><stop offset="1" stop-color="#d96570"/></linearGradient></defs><path fill="url(#gemG)" d="M18 5c.8 7.2 5.8 12.2 13 13-7.2.8-12.2 5.8-13 13-.8-7.2-5.8-12.2-13-13 7.2-.8 12.2-5.8 13-13Z"/>',
-      }
-    }
-    return {
-      color: '#ffffff',
-      svg: '<path fill="#EA4335" d="M18 11.4c1.6 0 3 .6 4.1 1.6l3-3A11 11 0 0 0 8.2 13l3.6 2.8A6.6 6.6 0 0 1 18 11.4Z"/><path fill="#4285F4" d="M28.6 18.2c0-.8-.1-1.6-.2-2.3H18v4.5h6a5.1 5.1 0 0 1-2.2 3.3l3.5 2.7c2-1.9 3.3-4.7 3.3-8.2Z"/><path fill="#FBBC05" d="M11.8 20.2a6.6 6.6 0 0 1 0-4.4L8.2 13a11 11 0 0 0 0 10l3.6-2.8Z"/><path fill="#34A853" d="M18 29c3 0 5.5-1 7.3-2.6l-3.5-2.7c-1 .7-2.2 1.1-3.8 1.1a6.6 6.6 0 0 1-6.2-4.6L8.2 23A11 11 0 0 0 18 29Z"/>',
-    }
-  }
-  if (text.includes('deepseek')) {
-    return {
-      color: '#4d6bfe',
-      svg: '<path fill="#fff" d="M6.5 18.5c1.5-5.5 6.8-8.8 12-7.8 2.2.4 4.2 1.6 5.6 3.3.9 1.1 2.2.9 3.2-.2.8-.9 1.4-2.1 1.6-3.3 1.2 1.8 1.6 4.2.7 6.5-.3.8-.9 1.5-1.5 2-.5.4-.7 1.1-.6 1.8.3 2.5-1 5.1-3.5 6.6-5.2 3.2-13 1.4-16.2-3.9-.9-1.5-1.6-3.3-1.3-5Z"/><circle cx="13.2" cy="17.2" r="1.5" fill="#4d6bfe"/>',
-    }
-  }
+  if (text.includes('gemini') && !text.includes('developer')) return { color: '#0f172a', src: '/icons/gemini.svg' }
+  if (text.includes('google')) return { color: '#ffffff', src: '/icons/google.svg' }
   return null
 }
 
@@ -277,7 +244,7 @@ function avatar(p) {
   const text = `${p.name} ${p.id} ${p.source||''}`.toLowerCase()
   const brand = brandMark(text)
   const body = brand
-    ? `<span class="avatar" style="background:${brand.color}"><svg viewBox="0 0 36 36" aria-hidden="true">${brand.svg}</svg></span>`
+    ? `<span class="avatar" style="background:${brand.color}"><img src="${brand.src}" alt="" loading="lazy"></span>`
     : `<span class="avatar" style="background:#52617e">${esc(p.name[0])}</span>`
   if (p.kind === 'local_guardrail') {
     return `<span class="avatar-wrap">${body}<span class="guard-badge" title="${t('本地自动轮次安全阀','Local guardrail')}">${icon('shield')}</span></span>`

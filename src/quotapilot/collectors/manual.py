@@ -6,7 +6,7 @@ from ..models import observation
 from .base import Collector
 
 NUMBER = r"(\d+(?:\.\d+)?)"
-LEFT = r"(?:剩余|还剩|可用|余额|remaining|available|left|balance)"
+LEFT = r"(?:剩余|还剩|剩|可用|余额|remaining|available|left|balance)"
 USED = r"(?:已用|已使用|消耗|used|consumed)"
 SPACE = r"\s*[:：]?\s*"
 

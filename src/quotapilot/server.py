@@ -11,8 +11,19 @@ from .storage import encode
 from .transport import diagnostic
 
 WEB = Path(__file__).with_name("web")
-ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript"), "/logo.svg": ("logo.svg", "image/svg+xml")}
+ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/style.css": ("style.css", "text/css"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/logo.svg": ("logo.svg", "image/svg+xml"),
+    "/icons/openai.svg": ("icons/openai.svg", "image/svg+xml"),
+    "/icons/grok.svg": ("icons/grok.svg", "image/svg+xml"),
+    "/icons/deepseek.svg": ("icons/deepseek.svg", "image/svg+xml"),
+    "/icons/claude.svg": ("icons/claude.svg", "image/svg+xml"),
+    "/icons/gemini.svg": ("icons/gemini.svg", "image/svg+xml"),
+    "/icons/google.svg": ("icons/google.svg", "image/svg+xml"),
+    "/icons/antigravity.svg": ("icons/antigravity.svg", "image/svg+xml"),
+}
 
 
 class Handler(BaseHTTPRequestHandler):
