@@ -11,34 +11,108 @@ from .transport import cli_json, command, diagnostic, fetch
 
 
 LABELS = {
-    "healthy": ("健康", "Healthy"), "stale_unknown": ("待校准", "Unknown"),
-    "surge_alert": ("紧急冲刺", "Surge"), "tight": ("偏紧", "Tight"),
-    "renewal_soon": ("即将续费", "Renewal due"), "surplus": ("富余", "Surplus"),
+    "healthy": ("🟢 健康", "Healthy"), "stale_unknown": ("⚪ 待校准", "Unknown"),
+    "surge_alert": ("🟠 紧急冲刺", "Surge"), "tight": ("🔴 偏紧", "Tight"),
+    "renewal_soon": ("🟡 即将续费", "Renewal due"), "surplus": ("🟣 富余", "Surplus"),
 }
+
+SECTIONS = (
+    ("subscriptions", "📦 订阅额度", "Subscriptions"),
+    ("balances", "💰 API 资金", "API Balances"),
+    ("guardrails", "🛡️ 本地自动轮次安全阀", "Local Guardrails"),
+)
+
+
+def _fmt_value(pool):
+    if pool.get("status") == "stale_unknown":
+        return "待校准"
+    unit = pool.get("unit") or "%"
+    if unit == "%" and pool.get("remaining_pct") is not None:
+        return f"{round(float(pool['remaining_pct']), 1):g}%"
+    left = pool.get("remaining")
+    if left is None:
+        return f"{round(float(pool['remaining_pct']), 1):g}%" if pool.get("remaining_pct") is not None else "?"
+    if unit == "rounds":
+        limit = pool.get("limit")
+        return f"{left}/{limit} 轮" if limit else f"{left} 轮"
+    if unit == "CNY":
+        return f"¥{left}"
+    if unit == "USD":
+        return f"${left}"
+    return f"{left} {unit}"
+
+
+def _fmt_countdown(seconds, zh=True):
+    if seconds is None:
+        return ""
+    mins = max(0, int(seconds)) // 60
+    days, rem_m = divmod(mins, 1440)
+    hours, mins = divmod(rem_m, 60)
+    if zh:
+        if days:
+            return f"{days}天{hours}小时"
+        if hours:
+            return f"{hours}小时{mins}分"
+        return f"{mins}分"
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {mins}m"
+    return f"{mins}m"
 
 
 def render(dashboard, event=None, lang="zh"):
     zh = lang == "zh"
     if event:
-        lines = ["QuotaPilot · " + ("加急重置提醒" if zh else "Surge alert"),
-                 f"{event['title']} · {event['at']}"]
-        lines.extend(f"• {item['title']}" for item in event["plan"])
-        if not event["plan"]:
+        lines = ["⚡ QuotaPilot · " + ("加急重置提醒" if zh else "Surge Alert"),
+                 f"▸ {event['title']}（{event['at'][:16].replace('T', ' ')}）", ""]
+        if event["plan"]:
+            lines.append("建议优先完成：" if zh else "Priority queue:")
+            lines.extend(f"  {i + 1}. [P{item.get('priority', 0)}] {item['title']}" for i, item in enumerate(event["plan"]))
+        else:
             lines.append("请先核实额度与重置时间。" if zh else "Verify quota and reset time first.")
-    else:
-        lines = ["QuotaPilot · " + ("额度晚报 " if zh else "Daily digest ") + dashboard["now"][:10]]
-        for p in dashboard["pools"]:
-            left = p["remaining"]
-            value = "?" if left is None else f"{left} {p['unit']}"
-            if left is None and p["remaining_pct"] is not None:
-                value = f"{p['remaining_pct']}%"
+        return "\n".join(lines)
+
+    pools = dashboard["pools"]
+    counts = {s: sum(1 for p in pools if p["status"] == s) for s in LABELS}
+    summary = (
+        f"正常 {counts['healthy'] + counts['surplus']} · 冲刺/偏紧 {counts['surge_alert'] + counts['tight']} · 待校准 {counts['stale_unknown']}"
+        if zh else
+        f"OK {counts['healthy'] + counts['surplus']} · Attention {counts['surge_alert'] + counts['tight']} · Unknown {counts['stale_unknown']}"
+    )
+    lines = [
+        f"🛰️ QuotaPilot 额度晚报 · {dashboard['now'][:10]}",
+        summary,
+    ]
+    for ledger, zh_title, en_title in SECTIONS:
+        group = [p for p in pools if p.get("ledger") == ledger]
+        if not group:
+            continue
+        lines.extend(["", f"【{zh_title if zh else en_title}】"])
+        for p in group:
+            val = _fmt_value(p) if zh else (
+                "Unknown" if p["status"] == "stale_unknown" else
+                (f"{round(float(p['remaining_pct']), 1):g}%" if p.get("unit") == "%" and p.get("remaining_pct") is not None
+                 else (f"{p.get('remaining')} {p.get('unit')}" if p.get("remaining") is not None else "?"))
+            )
             label = LABELS[p["status"]][0 if zh else 1]
-            remaining = "剩余" if zh else "Left"
-            deadline = p["renewal_at"] if p["status"] == "renewal_soon" else p["deadline"]
-            timing = " · " + deadline[:16].replace("T", " ") if deadline else ""
-            lines.append(f"{p['name']} · {remaining} {value} · {label}{timing}\n{p['advice'][lang]}")
+            extras = []
+            if p.get("reset_credits"):
+                extras.append(f"重置卡×{p['reset_credits']}" if zh else f"Reset×{p['reset_credits']}")
+            if (p.get("off_peak") or {}).get("active"):
+                extras.append("⚡半价窗" if zh else "⚡50% Off-Peak")
+            if p.get("countdown") is not None and p["status"] != "stale_unknown":
+                cd = _fmt_countdown(p["countdown"], zh)
+                verb = ("到期" if p.get("expires_at") and p["expires_at"] == p.get("deadline") else "重置") if zh else "reset"
+                extras.append(f"{cd}后{verb}" if zh else f"in {cd}")
+            tail = f"（{' · '.join(extras)}）" if extras else ""
+            lines.append(f"• {p['name']}：{val} · {label}{tail}")
+            if p["status"] in ("surge_alert", "tight", "surplus", "renewal_soon"):
+                lines.append(f"  ↳ {p['advice'][lang]}")
+    if dashboard.get("alerts"):
+        lines.extend(["", "⚡ " + ("24 小时重置冲刺：" if zh else "24h Surge Alerts:")])
         for alert in dashboard["alerts"]:
-            lines.append(f"⚡ {alert['title']} · {alert['at']}")
+            lines.append(f"  • {alert['title']}（{alert['at'][:16].replace('T', ' ')}）")
     return "\n".join(lines)
 
 

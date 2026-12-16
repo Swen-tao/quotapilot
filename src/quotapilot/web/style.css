@@ -185,6 +185,12 @@ main {padding:18px 0 28px}
 .card:hover {border-color:color-mix(in srgb,var(--accent) 44%,transparent);box-shadow:0 6px 32px color-mix(in srgb,var(--accent) 8%,transparent)}
 .card .corners {opacity:.27;inset:8px}
 .card:hover .corners {opacity:.72}
+.avatar-wrap {position:relative;flex:none;display:inline-flex}
+.guard-badge {position:absolute;right:-4px;bottom:-4px;width:18px;height:18px;border-radius:6px;background:var(--surface);border:1px solid var(--gold);color:var(--gold);display:grid;place-items:center}
+.guard-badge svg {width:11px;height:11px}
+.credit-pill {display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;font:600 11px/1.4 var(--mono);color:var(--mint);background:color-mix(in srgb,var(--mint) 12%,transparent);border:1px solid color-mix(in srgb,var(--mint) 30%,transparent);margin-bottom:4px;width:max-content}
+.credit-pill .icon {width:12px;height:12px}
+.guard-note {display:block;color:var(--gold);margin-top:2px}
 .card-head {gap:10px}
 .avatar {display:grid;place-items:center;flex:none;width:35px;height:35px;border-radius:11px;
   box-shadow:0 0 0 1px var(--line),inset 0 1px 0 #fff2;color:white}
@@ -256,6 +262,11 @@ footer .dot {color:var(--mint);margin-right:5px}
 .feed-pill.err .dot {color:var(--rose)}
 .feed-pill.idle .dot {color:var(--muted)}
 .feed-pill.active {border-color:var(--ice);color:var(--ice);background:color-mix(in srgb,var(--ice) 12%,var(--control))}
+.pill-date {font:11px var(--mono);opacity:.8}
+.presets {display:flex;flex-wrap:wrap;gap:6px}
+.dialog-status {padding:8px 12px;border-radius:9px;background:color-mix(in srgb,var(--ice) 12%,var(--control));border:1px solid var(--ice);color:var(--ice);font-size:13px}
+.digest-preview {max-height:52dvh;overflow:auto;line-height:1.7;border:1px solid var(--line)}
+#result {max-height:36dvh;overflow:auto;padding-right:4px}
 .feed-tag {display:inline-block;padding:1px 6px;border-radius:5px;font:600 11px/1.4 var(--mono);color:var(--ice);background:color-mix(in srgb,var(--ice) 14%,transparent);border:1px solid color-mix(in srgb,var(--ice) 28%,transparent);vertical-align:middle}
 .warning,.form-error {color:var(--rose)}
 .intel h2:not(:first-child) {margin-top:24px}

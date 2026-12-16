@@ -66,6 +66,9 @@ class Codex(Collector, kind="codex_app_server"):
         limits = (result.get("rateLimitsByLimitId") or {}).get(limit_id)
         if not limits and limit_id == "codex":
             limits = result["rateLimits"]
+        credits_meta = result.get("rateLimitResetCredits") if isinstance(result.get("rateLimitResetCredits"), dict) else {}
+        reset_credits = credits_meta.get("availableCount")
+        reset_credits = reset_credits if type(reset_credits) is int and reset_credits >= 0 else None
         pools = {}
         inferred = {}
         for field, minutes in (("primary", 300), ("secondary", 10080)):
@@ -81,6 +84,8 @@ class Codex(Collector, kind="codex_app_server"):
                 continue
             row = {"used_pct": value["usedPercent"], "reset_at": value.get("resetsAt"),
                    "window_hours": duration / 60}
+            if reset_credits is not None:
+                row["reset_credits"] = reset_credits
             pools[field] = row
             # 中间时长没有可靠的业务别名，仍可按原桶名订阅。
             if duration <= 600:

@@ -5,6 +5,7 @@ import json
 from datetime import timedelta
 
 from quotapilot.collectors.cli import Codex
+from quotapilot.collectors.local import Antigravity
 from quotapilot.models import iso
 from quotapilot.server import make_server
 from quotapilot.storage import encode
@@ -268,3 +269,63 @@ class MultiFeedRadarTests(Workspace):
             self.assertEqual(hits["/codex"], 2)
             self.assertEqual(len(dash2["radar"]["events"]), 1)
             self.assertEqual(len(dash2["radar"]["recent"]), 3)
+
+    def test_balanced_recent_keeps_older_feed_items_and_codex_reset_credits(self):
+        feeds = [
+            {"id": "codex", "label": "Codex", "url": "https://example.invalid/codex", "provider": "codex"},
+            {"id": "grok-bot", "label": "Grok Bot", "url": "https://example.invalid/grok", "provider": "grok"},
+        ]
+        # 12 newer codex items must not crowd out older grok-bot 11-10 reset
+        from quotapilot.reset_radar import _aggregate_feeds
+        codex_recent = [{"id": f"c{i}", "feed": "Codex", "provider": "codex", "title": f"C{i}",
+                         "occurred_on": f"2026-12-{16 - i:02d}", "updated_at": f"2026-12-{16 - i:02d}T10:00:00+08:00",
+                         "status": "confirmed", "label": "Reset", "scope": "Pro", "url": None} for i in range(12)]
+        grok_recent = [{"id": "g1", "feed": "Grok Bot", "provider": "grok", "title": "Grok Bot Reset",
+                        "occurred_on": None, "updated_at": "2026-11-10T03:17:20+08:00",
+                        "status": "confirmed", "label": "Reset", "scope": "X", "url": None}]
+        agg = _aggregate_feeds(feeds, {
+            "codex": {"updated_at": iso(NOW), "recent": codex_recent, "events": [], "signals": []},
+            "grok-bot": {"updated_at": iso(NOW), "recent": grok_recent, "events": [], "signals": []},
+        }, NOW)
+        self.assertTrue(any(r["feed"] == "Grok Bot" for r in agg["recent"]))
+        self.assertEqual(agg["feeds"][1]["latest_on"], "2026-11-10")
+
+        codex_cmd = self.script(f"""
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("method") == "initialize":
+        print(json.dumps({{"id": 1, "result": {{}}}}), flush=True)
+    elif msg.get("method") == "account/rateLimits/read":
+        print(json.dumps({{"id": 2, "result": {{
+            "rateLimits": {{"primary": {{"usedPercent": 31, "windowDurationMins": 10080, "resetsAt": {int(NOW.timestamp()) + 3600}}}, "secondary": None}},
+            "rateLimitResetCredits": {{"availableCount": 1, "credits": None}}
+        }}}}), flush=True)
+""", "codex_credits.py")
+        out = Codex({"command": codex_cmd, "timeout": 4}, self.root, NOW).collect()
+        self.assertEqual(out["weekly"]["reset_credits"], 1)
+
+    def test_antigravity_command_and_multi_pool_collection(self):
+        ag_cmd = self.script(f"""
+import json
+print(json.dumps({{
+    "updated_at": "{iso(NOW)}",
+    "pools": {{
+        "gemini-5h": {{"remaining_pct": 86.4, "reset_at": "{iso(NOW + timedelta(hours=3))}"}},
+        "gemini-weekly": {{"remaining_pct": 55.6, "reset_at": "{iso(NOW + timedelta(days=4))}"}},
+        "3p-weekly": {{"remaining_pct": 100}}
+    }}
+}}))
+""", "ag_cmd.py")
+        app = self.app(
+            [{"id": "ag-5h", "name": "AG 5h", "kind": "subscription", "source": "ag", "pool": "gemini-5h", "window_hours": 5},
+             {"id": "ag-w", "name": "AG Weekly", "kind": "subscription", "source": "ag", "pool": "gemini-weekly", "window_hours": 168},
+             {"id": "ag-3p", "name": "AG 3P", "kind": "subscription", "source": "ag", "pool": "3p-weekly", "window_hours": 168}],
+            external=True,
+            sources={"ag": {"type": "antigravity_local", "command": ag_cmd, "timeout": 4}},
+        )
+        dash = app.refresh()
+        by_id = {p["id"]: p for p in dash["pools"]}
+        self.assertAlmostEqual(by_id["ag-5h"]["remaining_pct"], 86.4)
+        self.assertEqual(by_id["ag-w"]["window_hours"], 168)
+        self.assertEqual(by_id["ag-3p"]["remaining_pct"], 100.0)

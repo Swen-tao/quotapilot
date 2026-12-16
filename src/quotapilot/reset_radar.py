@@ -225,8 +225,10 @@ def _aggregate_feeds(specs, caches, now):
             errors.append(err)
         if fresh:
             events.extend(item.get("events", []))
-        recent.extend(item.get("recent", []))
-        signals.extend(item.get("signals", []))
+        feed_recent = item.get("recent", [])[:6]
+        feed_signals = item.get("signals", [])[:4]
+        recent.extend(feed_recent)
+        signals.extend(feed_signals)
         if isinstance(mon, dict):
             if mon.get("last_verified_at"):
                 verified.append(mon["last_verified_at"])
@@ -238,12 +240,17 @@ def _aggregate_feeds(specs, caches, now):
                 has_counts = True
         if not outage and isinstance(item.get("outage"), dict):
             outage = item["outage"]
+        latest_on = None
+        if feed_recent:
+            stamp = feed_recent[0].get("occurred_on") or (feed_recent[0].get("updated_at") or "")[:10]
+            latest_on = stamp[:10] if stamp else None
         summaries.append({
             "id": fid, "label": label, "provider": provider,
             "status": err or (mon.get("status") if isinstance(mon, dict) and mon.get("status") else
                               ("healthy" if fresh else "standby")),
             "updated_at": item.get("updated_at"), "error": err,
             "monitor": mon, "outage": item.get("outage"),
+            "latest_on": latest_on,
             "event_count": len(item.get("events", [])) if fresh else 0,
             "recent_count": len(item.get("recent", [])),
         })
@@ -261,7 +268,7 @@ def _aggregate_feeds(specs, caches, now):
                "pending_count": pending_total if has_counts else None,
                "held_window_count": held_total if has_counts else None} if (verified or has_counts or ok_count) else None
     result = {
-        "events": events, "recent": recent[:12], "signals": signals[:8],
+        "events": events, "recent": recent[:24], "signals": signals[:16],
         "monitor": monitor, "outage": outage, "feeds": summaries, "feed_caches": caches,
         "checked_at": iso(now),
     }

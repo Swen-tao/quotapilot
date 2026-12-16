@@ -227,27 +227,62 @@ function chart() {
   }
 }
 
-function avatar(p) {
-  const text = p.name.toLowerCase()
-  let color = '#6355cc', art = ''
-  if (p.kind === 'local_guardrail') return `<span class="avatar" style="background:#bd792f">${icon('shield')}</span>`
-  if (text.includes('codex')) {
-    color='#1c2031'
-    art='<path d="m6 11 8 8-8 8m12 0h12" stroke="white" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
-  } else if (text.includes('grok')) {
-    color='#111216'
-    art='<path d="M27 9A12 12 0 1 0 30 14M5 32 32 5" stroke="white" stroke-width="2.8" fill="none"/>'
-  } else if (text.includes('claude')) {
-    color='#c66642'
-    art=Array.from({length:12},(_,i)=>`<path d="M18 4v14" stroke="white" stroke-width="3" transform="rotate(${i*30} 18 18)"/>`).join('')
-  } else if (text.includes('antigravity')) {
-    color='#f1f3ff'
-    art='<path d="M4 28C12 26 13 7 18 7S24 26 32 28" stroke="#5167ed" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M25 21q3 6 7 7" stroke="#f37748" stroke-width="5" stroke-linecap="round"/>'
-  } else if (text.includes('deepseek')) {
-    color='#3975f6'
-    art='<path d="M2 16q8-12 18 0 4 4 7 1l-1-7q7 0 8 8-5 0-6 4Q17 36 2 16Z" fill="white"/><circle cx="11" cy="17" r="1.6" fill="#3975f6"/>'
+function brandMark(text) {
+  if (text.includes('codex') || text.includes('openai') || text.includes('chatgpt') || text.includes('gpt')) {
+    return {
+      color: '#111622',
+      svg: '<path fill="#fff" d="M16.95 10.7a4.68 4.68 0 0 0-.4-3.85 4.74 4.74 0 0 0-5.1-2.27 4.74 4.74 0 0 0-3.57-1.6 4.74 4.74 0 0 0-4.53 3.29 4.74 4.74 0 0 0-3.17 2.3 4.74 4.74 0 0 0 .58 5.56 4.68 4.68 0 0 0 .4 3.85 4.74 4.74 0 0 0 5.1 2.27 4.74 4.74 0 0 0 3.57 1.6 4.74 4.74 0 0 0 4.53-3.29 4.74 4.74 0 0 0 3.17-2.3 4.74 4.74 0 0 0-.58-5.56ZM11.83 20.6a3.51 3.51 0 0 1-2.26-.82l.11-.06 3.76-2.17a.61.61 0 0 0 .31-.53v-5.3l1.59.92a.06.06 0 0 1 .03.04v4.39a3.53 3.53 0 0 1-3.54 3.53ZM4.22 17.35a3.5 3.5 0 0 1-.42-2.37l.11.07 3.76 2.17a.61.61 0 0 0 .61 0l4.59-2.65v1.84a.06.06 0 0 1-.02.04l-3.8 2.2a3.53 3.53 0 0 1-4.83-1.3Zm-.99-8.21a3.51 3.51 0 0 1 1.85-1.55v4.48a.61.61 0 0 0 .31.53l4.59 2.65-1.59.92a.06.06 0 0 1-.05 0L4.54 13.97a3.53 3.53 0 0 1-1.31-4.83Zm13.06 3.04-4.59-2.65 1.59-.92a.06.06 0 0 1 .05 0l3.8 2.2a3.53 3.53 0 0 1-.55 6.37v-4.47a.61.61 0 0 0-.3-.53Zm1.58-2.38-.11-.07-3.76-2.17a.61.61 0 0 0-.61 0l-4.59 2.65V8.37a.06.06 0 0 1 .02-.04l3.8-2.2a3.53 3.53 0 0 1 5.25 3.67ZM7.91 12.97l-1.59-.92a.06.06 0 0 1-.03-.04V7.62a3.53 3.53 0 0 1 5.8-2.71l-.11.06-3.76 2.17a.61.61 0 0 0-.31.53v5.3Zm.86-1.86 2.05-1.18 2.04 1.18v2.36l-2.04 1.18-2.05-1.18v-2.36Z" transform="translate(6 5.5) scale(1)"/>',
+    }
   }
-  return `<span class="avatar" style="background:${color}">${art ? `<svg viewBox="0 0 36 36" aria-hidden="true">${art}</svg>` : esc(p.name[0])}</span>`
+  if (text.includes('grok')) {
+    return {
+      color: '#0e1017',
+      svg: '<path fill="#fff" d="M14.2 14.9 22.8 8.7l1.2 1.7-7.7 5.5a6.8 6.8 0 0 1 5.4 6.6 6.9 6.9 0 1 1-11.2-5.4L8.6 14.5A9.4 9.4 0 1 0 26.8 18a9.2 9.2 0 0 0-2-5.8l3.5-2.5-1.3-1.8-4.1 2.9A9.3 9.3 0 0 0 8.5 13.7l2.1 2.8a6.9 6.9 0 0 1 3.6-1.6Z"/>',
+    }
+  }
+  if (text.includes('claude')) {
+    return {
+      color: '#d97757',
+      svg: Array.from({length:12},(_,i)=>`<rect x="16.6" y="5" width="2.8" height="9.2" rx="1.4" fill="#fff" transform="rotate(${i*30} 18 18)"/>`).join(''),
+    }
+  }
+  if (text.includes('antigravity') || text.includes('agy')) {
+    return {
+      color: '#eef3ff',
+      svg: '<defs><linearGradient id="agBrand" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3b82f6"/><stop offset="1" stop-color="#6366f1"/></linearGradient></defs><path d="M8.5 27.5 18 7l9.5 20.5" stroke="url(#agBrand)" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M12.5 21.5c3.5-2 7.5-2 11 0" stroke="#06b6d4" stroke-width="3" stroke-linecap="round" fill="none"/>',
+    }
+  }
+  if (text.includes('google') || text.includes('gemini')) {
+    if (text.includes('gemini') && !text.includes('developer')) {
+      return {
+        color: '#0f172a',
+        svg: '<defs><linearGradient id="gemG" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4285f4"/><stop offset=".5" stop-color="#9b72cb"/><stop offset="1" stop-color="#d96570"/></linearGradient></defs><path fill="url(#gemG)" d="M18 5c.8 7.2 5.8 12.2 13 13-7.2.8-12.2 5.8-13 13-.8-7.2-5.8-12.2-13-13 7.2-.8 12.2-5.8 13-13Z"/>',
+      }
+    }
+    return {
+      color: '#ffffff',
+      svg: '<path fill="#EA4335" d="M18 11.4c1.6 0 3 .6 4.1 1.6l3-3A11 11 0 0 0 8.2 13l3.6 2.8A6.6 6.6 0 0 1 18 11.4Z"/><path fill="#4285F4" d="M28.6 18.2c0-.8-.1-1.6-.2-2.3H18v4.5h6a5.1 5.1 0 0 1-2.2 3.3l3.5 2.7c2-1.9 3.3-4.7 3.3-8.2Z"/><path fill="#FBBC05" d="M11.8 20.2a6.6 6.6 0 0 1 0-4.4L8.2 13a11 11 0 0 0 0 10l3.6-2.8Z"/><path fill="#34A853" d="M18 29c3 0 5.5-1 7.3-2.6l-3.5-2.7c-1 .7-2.2 1.1-3.8 1.1a6.6 6.6 0 0 1-6.2-4.6L8.2 23A11 11 0 0 0 18 29Z"/>',
+    }
+  }
+  if (text.includes('deepseek')) {
+    return {
+      color: '#4d6bfe',
+      svg: '<path fill="#fff" d="M6.5 18.5c1.5-5.5 6.8-8.8 12-7.8 2.2.4 4.2 1.6 5.6 3.3.9 1.1 2.2.9 3.2-.2.8-.9 1.4-2.1 1.6-3.3 1.2 1.8 1.6 4.2.7 6.5-.3.8-.9 1.5-1.5 2-.5.4-.7 1.1-.6 1.8.3 2.5-1 5.1-3.5 6.6-5.2 3.2-13 1.4-16.2-3.9-.9-1.5-1.6-3.3-1.3-5Z"/><circle cx="13.2" cy="17.2" r="1.5" fill="#4d6bfe"/>',
+    }
+  }
+  return null
+}
+
+function avatar(p) {
+  const text = `${p.name} ${p.id} ${p.source||''}`.toLowerCase()
+  const brand = brandMark(text)
+  const body = brand
+    ? `<span class="avatar" style="background:${brand.color}"><svg viewBox="0 0 36 36" aria-hidden="true">${brand.svg}</svg></span>`
+    : `<span class="avatar" style="background:#52617e">${esc(p.name[0])}</span>`
+  if (p.kind === 'local_guardrail') {
+    return `<span class="avatar-wrap">${body}<span class="guard-badge" title="${t('本地自动轮次安全阀','Local guardrail')}">${icon('shield')}</span></span>`
+  }
+  return body
 }
 
 function gauge(p,i) {
@@ -294,14 +329,17 @@ function card(p,i) {
     `<small>${p.status==='stale_unknown'?t('等待有效读数','Awaiting signal'):t('重置时间未知','Reset unknown')}</small>`
   const priceTag = price ? `<div class="discount ${price.active?'offpeak':''}">
     <b>${price.active?icon('bolt')+'50% OFF-PEAK':t('常规时段','Standard')}</b> ${countdown(price.next_at)}</div>`:''
+  const creditTag = p.reset_credits ? `<div class="credit-pill">${icon('bolt')}${t('重置卡','Reset pass')} ×${esc(p.reset_credits)}</div>` : ''
+  const guardNote = p.kind === 'local_guardrail' ? `<small class="guard-note">${t('夜间自动派单熔断上限 · 防超额护栏','Overnight auto-dispatch safety cap')}</small>` : ''
   return `<article class="card panel ${p.status}" data-pool="${esc(p.id)}">
     ${crosshairs}<div class="card-head">${avatar(p)}<div class="card-name">
       <h3 title="${esc(p.name)}">${esc(p.name)}</h3>
       <div class="caption">${kinds()[p.kind]}${p.window_hours?' · '+esc(p.window_hours)+'h':''}</div></div>
       ${pill(p.status)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
     <div class="readout">${gauge(p,i)}
-      <div class="facts">${priceTag}${reset}
+      <div class="facts">${priceTag}${creditTag}${reset}
         <p>${pace(p)}</p>
+        ${guardNote}
         ${p.renewal_at?`<small>${t('续费','Renewal')} · ${stamp(p.renewal_at)}</small>`:''}
         ${Number(p.held)>0?`<small>${t('在途','Held')} ${num(p.held)} ${unit(p.unit)}</small>`:''}
         ${p.remaining_pct!=null && p.unit!=='%' && p.unit!=='rounds'?`<b>${esc(p.remaining)} ${unit(p.unit)}</b>`:''}
@@ -434,13 +472,14 @@ function radar() {
     ${feeds.map(f=>{
       const ok = !f.error && f.updated_at
       const cls = f.error ? 'err' : ok ? 'ok' : 'idle'
-      return `<button type="button" class="feed-pill ${cls} ${activeFeed===f.label?'active':''}" data-action="radar-feed" data-id="${esc(f.label)}" title="${esc(f.error||f.status)}">${dot}${esc(f.label)}</button>`
+      const tag = f.latest_on ? ` · ${f.latest_on.slice(5)}` : ''
+      return `<button type="button" class="feed-pill ${cls} ${activeFeed===f.label?'active':''}" data-action="radar-feed" data-id="${esc(f.label)}" title="${esc(f.error||f.status)}">${dot}${esc(f.label)}${tag?`<span class="pill-date">${esc(tag)}</span>`:''}</button>`
     }).join('')}
   </div>` : ''
-  const recent = r.recent.filter(matchFeed).slice(0,6).map(row=>`<div class="entry">
+  const recent = r.recent.filter(matchFeed).slice(0, activeFeed==='all'?12:8).map(row=>`<div class="entry">
     <small>${row.feed?`<span class="feed-tag">${esc(row.feed)}</span> `:''}${esc(row.occurred_on||stamp(row.updated_at))} · ${esc(row.label || row.status)}</small>
     <b>${safeLink(row.url,row.title)}</b><p>${esc(row.scope)}</p></div>`).join('')
-  const signals = r.signals.filter(matchFeed).slice(0,4).map(row=>`<div class="entry"><small>${row.feed?`<span class="feed-tag">${esc(row.feed)}</span> `:''}${esc(row.author)} · ${stamp(row.published_at)}</small>
+  const signals = r.signals.filter(matchFeed).slice(0, activeFeed==='all'?6:4).map(row=>`<div class="entry"><small>${row.feed?`<span class="feed-tag">${esc(row.feed)}</span> `:''}${esc(row.author)} · ${stamp(row.published_at)}</small>
     <p>${safeLink(row.url,row.text)}</p></div>`).join('')
   $('#view').innerHTML = `<div class="row heading"><h1>${t('重置雷达','Reset radar')}</h1>
     <span class="eyebrow">RESET RADAR</span><div class="actions">
@@ -482,7 +521,7 @@ function scenario() {
   const at = hrs => new Date(demoStart+hrs*3600000).toISOString()
   const money = {active:true,next_at:at(6)}
   const pools = [
-    {id:'codex',name:'Codex',status:'surge_alert',remaining_pct:68,window_hours:168,deadline:at(4),surge_window:true},
+    {id:'codex',name:'Codex',status:'surge_alert',remaining_pct:68,window_hours:168,deadline:at(4),surge_window:true,reset_credits:1},
     {id:'grok',name:'Grok Build',status:'surplus',remaining_pct:78,window_hours:168,deadline:at(51),public_only:true},
     {id:'agy',name:'Antigravity',status:'healthy',remaining_pct:64,window_hours:5,deadline:at(3.2)},
     {id:'cash',name:'DeepSeek API',kind:'api_cash',unit:'CNY',remaining:'328.60',off_peak:money,public_only:true},
@@ -527,10 +566,10 @@ function scenario() {
     alerts:[{...reset,plan}],history,radar:{
       updated_at:at(-.05),monitor:{status:'Online',last_verified_at:at(-.05),pending_count:1,held_window_count:2},
       feeds:[
-        {id:'codex',label:'Codex',provider:'codex',status:'healthy',updated_at:at(-.05),error:null},
-        {id:'antigravity',label:'Antigravity',provider:'antigravity',status:'healthy',updated_at:at(-.05),error:null},
-        {id:'claude',label:'Claude',provider:'claude',status:'healthy',updated_at:at(-.05),error:null},
-        {id:'grok-bot',label:'Grok Bot',provider:'grok',status:'healthy',updated_at:at(-.05),error:null},
+        {id:'codex',label:'Codex',provider:'codex',status:'healthy',latest_on:'2026-12-15',updated_at:at(-.05),error:null},
+        {id:'antigravity',label:'Antigravity',provider:'antigravity',status:'healthy',latest_on:'2026-12-06',updated_at:at(-.05),error:null},
+        {id:'claude',label:'Claude',provider:'claude',status:'healthy',latest_on:'2026-11-11',updated_at:at(-.05),error:null},
+        {id:'grok-bot',label:'Grok Bot',provider:'grok',status:'healthy',latest_on:'2026-11-10',updated_at:at(-.05),error:null},
       ],
       events:[{...reset,feed:'Codex'},{id:'beta',provider:'codex',feed:'Codex',title:t('模型限额更新预告','Model limit update'),at:at(16),source:'aihot'}],
       recent:[
@@ -563,6 +602,13 @@ async function api(path, body, method) {
 }
 function toast(message) {
   clearTimeout(timer)
+  if (dialog.open && $('#dialog-status')) {
+    const box = $('#dialog-status')
+    box.textContent = message
+    box.hidden = false
+    timer = setTimeout(()=>box.hidden=true, 4500)
+    return
+  }
   const el = $('#toast')
   el.textContent = message
   el.hidden = false
@@ -590,7 +636,7 @@ const localTime = date => date ? new Date(Date.parse(date)+8*3600000).toISOStrin
 const when = (key,label,value,required='') => field(key,label+' (UTC+8)','datetime-local',localTime(value),required)
 function modal(title,content,submit,onSubmit) {
   form.innerHTML = `<div class="row"><h2 id="dialog-title">${title}</h2>${btn('close',t('关闭','Close'),'close','icon-only')}</div>
-    ${content}<div class="form-error" role="alert" hidden></div>
+    ${content}<div id="dialog-status" class="dialog-status" role="status" hidden></div><div class="form-error" role="alert" hidden></div>
     ${submit ? `<div class="actions">${btn('close',t('取消','Cancel'))}<button class="primary" type="submit">${submit}</button></div>` : ''}`
   form.onsubmit = async event => {
     event.preventDefault()
@@ -664,13 +710,16 @@ function manage() {
 
 function previewRanking(values) {
   const recommendations = [], blocked = []
+  const cost = Number(values.estimate || 0)
+  const targetUnit = values.unit || (cost ? '%' : '')
   for (const p of dashboard.pools) {
     const reasons = []
     if (values.privacy==='private' && p.public_only) reasons.push('private_data')
     if (p.kind==='api_cash' && !values.cash_authorized) reasons.push('cash_unauthorized')
     if (p.kind==='local_guardrail') reasons.push('guardrail_only')
-    if ((values.unit || (Number(values.estimate)?'%':'')) && p.unit!==(values.unit||'%')) reasons.push('unit_mismatch')
-    if (Number(p.remaining)<Number(values.estimate)) reasons.push('insufficient_budget')
+    if (p.status==='tight' || p.status==='stale_unknown') reasons.push(p.status)
+    if (targetUnit && p.unit!==targetUnit) reasons.push('unit_mismatch')
+    if (p.remaining==null || Number(p.remaining)<cost || Number(p.remaining)===0) reasons.push('insufficient_budget')
     if (reasons.length) blocked.push({id:p.id,reasons})
     else {
       const bonuses = {surge_window:p.surge_window?100:0,surplus:p.status==='surplus'?40:0,
@@ -682,27 +731,60 @@ function previewRanking(values) {
   return {recommendations:recommendations.sort((a,b)=>b.score-a.score),blocked}
 }
 function recommend() {
-  modal(t('调度推荐','Dispatch advisor'),
+  const unitOptions = {'':t('不限（全池对比）','Any unit'),'%':'% · '+t('订阅比例','Percent'),'CNY':'CNY · '+t('人民币','CNY'),'USD':'USD · '+t('美元','USD')}
+  const presets = `<div class="presets">
+    <button type="button" class="feed-pill" data-preset="general">${t('通用对比','General')}</button>
+    <button type="button" class="feed-pill" data-preset="private">${t('隐私代码审查','Private code')}</button>
+    <button type="button" class="feed-pill" data-preset="cash">${t('批量/允许现金','Batch + cash')}</button>
+  </div>`
+  async function runQuery(values) {
+    const req = {
+      task_type: values.task_type || 'general',
+      privacy: values.privacy || 'public',
+      estimate: Number(values.estimate || 0),
+      unit: values.unit || null,
+      cash_authorized: Boolean(values.cash_authorized),
+    }
+    const result = demo ? previewRanking(req) : await api('recommend',req)
+    const reasons = {private_data:'仅公开数据',cash_unauthorized:'未授权现金',guardrail_only:'仅安全阀',unsupported_task:'任务类型不匹配',
+      tight:'额度偏紧',stale_unknown:'未校准',unit_mismatch:'单位不同',insufficient_budget:'可用量不足',surge_window:'紧急窗口',
+      surplus:'富余',off_peak:'闲时半价',non_cash:'不使用现金',specialized:'任务匹配'}
+    function ranked(rows) {
+      return rows.map(r=>`<div class="entry"><div class="row"><b>${poolName(r.id)}</b><strong>${r.score??''}</strong></div>
+        ${r.score!=null?`<div class="score"><i style="width:${clamp(r.score/1.4)}%"></i></div>`:''}
+        ${r.reasons.map(key=>`<span class="tag ${r.score==null?'blocked':''}">${esc(t(reasons[key]||key,key.replaceAll('_',' ')))}</span>`).join('')}</div>`).join('')||`<p class="hint">${t('暂无匹配项','None')}</p>`
+    }
+    $('#result').innerHTML=`<h3>PAIOS · ${t('优先顺序','Ranked')}</h3>${ranked(result.recommendations)}
+      <h3>${t('已拦截','Blocked')}</h3>${ranked(result.blocked)}`
+  }
+  modal(t('调度推荐（PAIOS 问路）','Dispatch advisor (PAIOS)'),
+    presets +
     pair(field('task_type',t('任务类型','Task type'),'text','general','required'),
       select('privacy',t('数据隐私','Privacy'),{public:t('公开','Public'),private:t('私密','Private')}))+
-    pair(field('estimate',t('预估用量','Estimate'),'number',0,'min="0" step="any" required'),field('unit',t('用量单位','Unit'),'text','%'))+
+    pair(field('estimate',t('预估用量','Estimate'),'number',0,'min="0" step="any" required'),
+      select('unit',t('用量单位','Unit'),unitOptions,''))+
     check('cash_authorized',t('允许推荐付费现金池','Include paid cash pools'),false)+
     `<div class="hint">${t('仅问路，不占额、不执行任务。','Read only. No reservations or execution.')}</div><div id="result"></div>`,
-    t('查询推荐','Recommend'),async values=>{
-      values.cash_authorized=!!values.cash_authorized
-      const result = demo ? previewRanking(values) : await api('recommend',values)
-      const reasons = {private_data:'仅公开数据',cash_unauthorized:'未授权现金',guardrail_only:'仅安全阀',unsupported_task:'任务类型不匹配',
-        tight:'额度偏紧',stale_unknown:'未校准',unit_mismatch:'单位不同',insufficient_budget:'可用量不足',surge_window:'紧急窗口',
-        surplus:'富余',off_peak:'闲时半价',non_cash:'不使用现金',specialized:'任务匹配'}
-
-      function ranked(rows) {
-        return rows.map(r=>`<div class="entry"><div class="row"><b>${poolName(r.id)}</b><strong>${r.score??''}</strong></div>
-          ${r.score!=null?`<div class="score"><i style="width:${clamp(r.score/1.4)}%"></i></div>`:''}
-          ${r.reasons.map(key=>`<span class="tag ${r.score==null?'blocked':''}">${esc(t(reasons[key]||key,key.replaceAll('_',' ')))}</span>`).join('')}</div>`).join('')||'—'
-      }
-      $('#result').innerHTML=`<h3>PAIOS · ${t('优先顺序','Ranked')}</h3>${ranked(result.recommendations)}
-        <h3>${t('已拦截','Blocked')}</h3>${ranked(result.blocked)}`
+    t('重新查询','Recommend'),async values=>{
+      values.cash_authorized = form.elements.cash_authorized.checked
+      await runQuery(values)
     })
+  form.querySelectorAll('[data-preset]').forEach(btn=>{
+    btn.onclick = () => {
+      const p = btn.dataset.preset
+      if (p === 'general') { form.elements.task_type.value='general'; form.elements.privacy.value='public'; form.elements.estimate.value='0'; form.elements.unit.value=''; form.elements.cash_authorized.checked=false }
+      if (p === 'private') { form.elements.task_type.value='coding'; form.elements.privacy.value='private'; form.elements.estimate.value='5'; form.elements.unit.value='%'; form.elements.cash_authorized.checked=false }
+      if (p === 'cash') { form.elements.task_type.value='batch'; form.elements.privacy.value='public'; form.elements.estimate.value='0'; form.elements.unit.value=''; form.elements.cash_authorized.checked=true }
+      runQuery({
+        task_type: form.elements.task_type.value,
+        privacy: form.elements.privacy.value,
+        estimate: form.elements.estimate.value,
+        unit: form.elements.unit.value,
+        cash_authorized: form.elements.cash_authorized.checked,
+      }).catch(failure)
+    }
+  })
+  runQuery({task_type:'general',privacy:'public',estimate:0,unit:'',cash_authorized:false}).catch(failure)
 }
 
 async function digestText() {
@@ -729,7 +811,7 @@ async function copy(text) {
 }
 async function digest() {
   const text = await digestText()
-  modal(t('飞书晚报预览','Lark digest preview'),`<pre>${esc(text)}</pre>
+  modal(t('飞书晚报预览','Lark digest preview'),`<pre class="digest-preview">${esc(text)}</pre>
     <p class="hint">${dashboard.external?t('正式发送使用本地配置的收件人，按日去重。','Uses your configured recipient once per day.'):t('仅预览，真实发送已关闭。','Preview only. Sending is disabled.')}</p>
     <div class="actions"><small id="copied" role="status"></small>${btn('copy-digest',t('复制晚报','Copy digest'),'copy','secondary')}
     ${dashboard.external&&!demo?btn('send',t('发送今日晚报','Send today’s digest'),'mail','primary'):''}</div>`)
@@ -790,8 +872,8 @@ const actions = {
   send:async()=>{
     if (!confirm(t('确认向已配置的真实飞书通道发送今天的晚报？','Send to the configured live Lark channel?'))) return
     const [result]=await api('digest',{send:true,lang})
-    dialog.close()
-    toast(({sent:t('已发送','Sent'),duplicate:t('今日已发送，未重复推送。','Already sent today.'),failed:t('发送失败','Delivery failed')+' · '+result.error})[result.status])
+    const msg = ({sent:t('已发送至飞书','Sent to Lark'),duplicate:t('今日已发送过，已自动去重（21:30 定时或此前已送达）','Already sent today (deduplicated).'),failed:t('发送失败','Delivery failed')+' · '+(result.error||'error')})[result.status] || result.status
+    toast(msg)
   }
 }
 const restricted = new Set(['calibrate','edit','add','manage','report','refresh','add-card','delete','send'])

@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from ..storage import read_json
+from ..transport import cli_json, command
 from .base import Collector
 from .cli import window
 
@@ -33,13 +34,23 @@ class ContractGate(Collector, kind="contract_gate"):
 
 class Antigravity(Collector, kind="antigravity_local"):
     def collect(self):
-        data = summary(self.root / self.config["path"])
+        if self.config.get("command"):
+            data = cli_json(command(self.config, "node"), self.timeout)
+            fallback_stamp = self.now
+        else:
+            path = self.root / self.config["path"]
+            data = summary(path)
+            fallback_stamp = path.stat().st_mtime
         pools = data.get("pools", data)
+        if not isinstance(pools, dict):
+            raise ValueError("invalid antigravity summary")
         result = {}
-        for key, hours in (("5h", 5), ("weekly", 168)):
-            if key in pools:
-                row = window(pools[key], hours)
-                stamp = data.get("updated_at")
-                row.setdefault("updated_at", stamp if stamp is not None else (self.root / self.config["path"]).stat().st_mtime)
-                result[key] = row
+        stamp = data.get("updated_at")
+        for key, item in pools.items():
+            if not isinstance(item, dict):
+                continue
+            hours = 168 if "week" in str(key).lower() else 5
+            row = window(item, item.get("window_hours") or hours)
+            row.setdefault("updated_at", stamp if stamp is not None else fallback_stamp)
+            result[key] = row
         return result

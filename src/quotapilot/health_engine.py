@@ -24,7 +24,9 @@ def evaluate(provider, reading, now, events=(), *, deepseek=False):
     pool.update(ledger=LEDGERS[kind], source=reading.get("source", provider.get("source", MANUAL)),
                 updated_at=reading.get("updated_at"), error=reading.get("error"),
                 used_pct=None, remaining_pct=None, remaining=None, elapsed_pct=None, pace_delta=None,
-                countdown=None, deadline=None, surge_window=False, off_peak=off_peak(now) if deepseek else None)
+                countdown=None, deadline=None, surge_window=False,
+                reset_credits=reading.get("reset_credits"),
+                off_peak=off_peak(now) if deepseek else None)
     pool["non_rollover"] = kind == "expiring_grant" or (
         kind == "subscription" and provider.get("non_rollover", True))
     unit = reading.get("unit") or provider.get("unit") or ("rounds" if kind == "local_guardrail" else "%")

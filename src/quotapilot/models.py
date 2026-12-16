@@ -87,6 +87,8 @@ def observation(data, source, now):
         if not re.fullmatch(r"[%A-Za-z0-9_\u4e00-\u9fff]{1,16}", unit):
             raise ValueError("invalid unit")
         item["unit"] = unit
+    if type(data.get("reset_credits")) is int and data["reset_credits"] >= 0:
+        item["reset_credits"] = data["reset_credits"]
     return item
 
 

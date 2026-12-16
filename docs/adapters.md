@@ -12,7 +12,7 @@ A source owns its connection settings. A provider maps one source pool to one le
 | `grok_cli` | `command` 默认 `grok`，`pool=weekly` | 调用 `usage --json`。支持 `data.usage.weekly` 等嵌套对象、百分比别名或 `used/limit`。`proxy_env` 可将 `HTTP_PROXY` 和 `HTTPS_PROXY` 映射到本机环境变量名。 |
 | `deepseek_api` | `token_env` 默认 `DEEPSEEK_API_KEY`。分别声明 `CNY.cash`、`CNY.grant` 等所需币种 | GET `https://api.deepseek.com/user/balance`。现金只取 `topped_up_balance`，赠金只取 `granted_balance`，`total_balance` 仅用于核对。赠金到期日如未返回，可在工具编辑窗口登记。 |
 | `contract_gate` | `path` 指向计数 JSON，默认 `limits` 为 `{"agy":4,"codex":6}` | 仅读版本 1 和当天记录，不加写锁。没有当天键按新的一天计数，已有当天键但字段不全时拒绝采信。 |
-| `antigravity_local` | `path` 指向主动导出的配额摘要，`pool` 为 `5h` 或 `weekly` | 只读 JSON。优先使用摘要时间，否则使用文件修改时间。无需聊天记录、SQLite 或浏览器会话。 |
+| `antigravity_local` | `path` 指向主动导出的配额摘要（或可选只读 `command` 命令输出同格式 JSON），`pool` 为 `5h`、`weekly`、`gemini-5h`、`gemini-weekly`、`3p-5h`、`3p-weekly` 等 | 只读 JSON。优先使用摘要时间，否则使用文件修改时间。无需聊天记录、SQLite 或浏览器会话。 |
 | `generic_http` | `url`、`paths` 和可选 `token_env` | GET JSON，用点分路径读取对象键或数组下标，可带 `$.` 前缀。 |
 | `manual_and_assistant` | 默认来源，使用校准弹窗、助手汇报或 `ingest` | 支持结构化对象和简短文本。只保存规范化字段，拒绝无法提取有效读数的报告。 |
 
