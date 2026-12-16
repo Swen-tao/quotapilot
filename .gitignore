@@ -1,0 +1,12 @@
+/config.local.json
+/data/
+.env
+.env.*
+*.local.json
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.tests-*/

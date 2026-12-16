@@ -1,0 +1,16 @@
+[build-system]
+requires = []
+build-backend = "wheel_backend"
+backend-path = ["scripts"]
+
+[project]
+name = "quotapilot"
+version = "0.1.0"
+description = "Local-first AI quota dashboard and dispatch advisor"
+requires-python = ">=3.12"
+readme = "README.md"
+license = "MIT"
+dependencies = []
+
+[project.scripts]
+quotapilot = "quotapilot.cli:main"

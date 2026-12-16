@@ -1,0 +1,38 @@
+{
+  "external": false,
+  "sources": {
+    "codex": {"type": "codex_app_server", "timeout": 8},
+    "grok": {"type": "grok_cli", "timeout": 8, "proxy_env": {}},
+    "deepseek": {"type": "deepseek_api", "token_env": "DEEPSEEK_API_KEY"},
+    "rounds": {"type": "contract_gate", "path": "data/daily-usage-counter.json", "limits": {"agy": 4, "codex": 6}},
+    "antigravity": {"type": "antigravity_local", "path": "data/quota-summary.json"},
+    "credits": {"type": "generic_http", "url": "https://example.invalid/balance", "token_env": "CREDITS_TOKEN", "paths": {"default": {"remaining": "data.balance", "unit": "data.currency"}}}
+  },
+  "providers": [
+    {"id": "codex", "name": "Codex · 5h", "kind": "subscription", "source": "codex", "pool": "5h", "window_hours": 5, "ttl_hours": 5},
+    {"id": "codex-week", "name": "Codex · Weekly", "kind": "subscription", "source": "codex", "pool": "weekly", "window_hours": 168},
+    {"id": "grok", "name": "Grok Build", "kind": "subscription", "source": "grok", "pool": "weekly", "window_hours": 168, "public_only": true},
+    {"id": "antigravity", "name": "Antigravity", "kind": "subscription", "source": "antigravity", "pool": "5h", "window_hours": 5, "ttl_hours": 5},
+    {"id": "claude", "name": "Claude", "kind": "subscription", "source": "manual_and_assistant", "window_hours": 168},
+    {"id": "deepseek", "name": "DeepSeek API", "kind": "api_cash", "source": "deepseek", "pool": "CNY.cash", "unit": "CNY", "public_only": true},
+    {"id": "grant", "name": "DeepSeek · Grant", "kind": "expiring_grant", "source": "deepseek", "pool": "CNY.grant", "unit": "CNY", "public_only": true},
+    {"id": "agy-guard", "name": "Antigravity · Daily", "kind": "local_guardrail", "source": "rounds", "pool": "agy", "limit": 4, "unit": "rounds", "window_hours": 24},
+    {"id": "codex-guard", "name": "Codex · Daily", "kind": "local_guardrail", "source": "rounds", "pool": "codex", "limit": 6, "unit": "rounds", "window_hours": 24}
+  ],
+  "radar": {"enabled": true, "url": "https://aihot.news/api/v1/codex-resets", "provider": "codex", "timeout": 6},
+  "reset_cards": [
+    {"id": "sample-credit", "provider": "codex", "title": "Reset credit", "at": "2030-01-01T21:30:00+08:00", "enabled": false}
+  ],
+  "backlog": [
+    {"title": "Review pending changes", "priority": 90, "kinds": ["subscription", "expiring_grant"]},
+    {"title": "Expand regression coverage", "priority": 80, "providers": ["codex", "codex-week", "antigravity"]},
+    {"title": "Check public documentation", "priority": 60}
+  ],
+  "notifications": {
+    "channel": "lark_cli",
+    "user_env": "LARK_OPEN_ID",
+    "url_env": "LARK_WEBHOOK_URL",
+    "secret_env": "LARK_WEBHOOK_SECRET",
+    "timeout": 8
+  }
+}
