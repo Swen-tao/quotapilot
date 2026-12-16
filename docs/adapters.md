@@ -75,9 +75,9 @@ Health is evaluated at read time. Unknown values are returned as JSON null. The 
 
 ## 雷达与投递 / Radar and delivery
 
-[AIHOT 接口说明](https://aihot.news/agent?tab=api)列出了公开重置接口和请求频率。雷达读取 `/api/v1/codex-resets`，至少间隔 600 秒，以 ETag 复验。304 复用上次事件。失败或缓存过期时，旧预告不参与冲刺决策，个人卡仍可用。支持嵌套事件数组和 `scheduledAt`、`effective_at`、`resetsAt`、`expiresAt` 等时间字段。公开预告需自行核实适用资格。`backlog` 按 `providers`、`kinds`、`privacy` 和 `done` 过滤，按 `priority` 从高到低排列。
+[AIHOT 接口说明](https://aihot.news/agent?tab=api)列出了公开重置接口和请求频率。雷达默认同时聚合四路官方重置监控（`radar.feeds`）：`/api/v1/codex-resets`（Codex）、`/api/v1/antigravity-resets`（Antigravity）、`/api/v1/claude-resets`（Claude）和 `/api/v1/grok-bot-resets`（Grok Bot），并兼容旧版单源 `radar.url` 配置。每路独立保持至少 600 秒间隔并以各自 ETag 复验；304 复用上次事件，单路失败或超时仅将该路标为异常，其余通道继续工作。失败或缓存过期时，旧预告不参与冲刺决策，个人卡仍可用。支持嵌套事件数组和 `scheduledAt`、`effective_at`、`resetsAt`、`expiresAt` 等时间字段。公开预告需自行核实适用资格。`backlog` 按 `providers`、`kinds`、`privacy` 和 `done` 过滤，按 `priority` 从高到低排列。
 
-AIHOT 第 1 版结构只从 `events` 提取将来事件。优先取 `schedule`，其次取 `estimate`。对时间范围先看 `from`，窗口已开始则看尚未到达的 `through`。动态发布时间和监控时间不触发冲刺。仪表盘的 `radar` 还提供监控摘要 `monitor`、脱敏故障摘要 `outage`、最近 6 条以内的重置记录 `recent` 和最近 4 条以内的动态 `signals`。动态正文最多 240 字符，外链只保留无内嵌凭据的 HTTPS 地址，移除查询串和片段。
+AIHOT 第 1 版结构只从 `events` 提取将来事件。优先取 `schedule`，其次取 `estimate`。对时间范围先看 `from`，窗口已开始则看尚未到达的 `through`。动态发布时间和监控时间不触发冲刺。仪表盘的 `radar` 还提供各通道状态 `feeds`、聚合监控摘要 `monitor`、脱敏故障摘要 `outage`、按通道打标的近期重置记录 `recent`（多源最多 12 条）和官方动态 `signals`（多源最多 8 条）。动态正文最多 240 字符，外链只保留无内嵌凭据的 HTTPS 地址，移除查询串和片段。
 
 - `lark_cli` 通过 `im +messages-send --as bot --user-id <recipient> --idempotency-key <key> --text -` 发送。正文经 UTF-8 stdin 传递。退出码为 0 且响应 `ok` 严格为真才记成功。
 - `webhook` 从 `url_env` 取地址，配置 `secret_env` 时生成时间戳和 HMAC-SHA256 签名。未启用签名的机器人应移除 `secret_env`。响应 `code` 或 `StatusCode` 为整数 0 才记成功。

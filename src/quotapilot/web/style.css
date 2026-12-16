@@ -250,6 +250,13 @@ footer .dot {color:var(--mint);margin-right:5px}
 .heartbeat .dot {animation:signal 1.2s infinite alternate}
 .heartbeat span,.intel>.row {font-size:13px;color:var(--soft)}
 .heartbeat span {margin-left:auto}
+.feed-pills {display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}
+.feed-pill {padding:4px 9px;font-size:12px;border-radius:999px;border:1px solid var(--line);background:var(--control);color:var(--soft);gap:5px}
+.feed-pill.ok .dot {color:var(--mint)}
+.feed-pill.err .dot {color:var(--rose)}
+.feed-pill.idle .dot {color:var(--muted)}
+.feed-pill.active {border-color:var(--ice);color:var(--ice);background:color-mix(in srgb,var(--ice) 12%,var(--control))}
+.feed-tag {display:inline-block;padding:1px 6px;border-radius:5px;font:600 11px/1.4 var(--mono);color:var(--ice);background:color-mix(in srgb,var(--ice) 14%,transparent);border:1px solid color-mix(in srgb,var(--ice) 28%,transparent);vertical-align:middle}
 .warning,.form-error {color:var(--rose)}
 .intel h2:not(:first-child) {margin-top:24px}
 .intel .entry b,.entry a {display:block}

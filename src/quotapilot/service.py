@@ -302,6 +302,7 @@ class Service:
                 "alerts": sorted(alerts, key=lambda item: item["seconds"]),
                 "history": _history(self.data / "snapshots.jsonl", providers),
                 "radar": {"events": feed, "updated_at": cache.get("updated_at"), "error": cache.get("error"),
+                          "feeds": cache.get("feeds", []) if enabled else [],
                           "monitor": cache.get("monitor") if enabled else None,
                           "outage": cache.get("outage") if enabled else None,
                           "recent": cache.get("recent", []) if enabled else [],

@@ -19,7 +19,16 @@
     {"id": "agy-guard", "name": "Antigravity · Daily", "kind": "local_guardrail", "source": "rounds", "pool": "agy", "limit": 4, "unit": "rounds", "window_hours": 24},
     {"id": "codex-guard", "name": "Codex · Daily", "kind": "local_guardrail", "source": "rounds", "pool": "codex", "limit": 6, "unit": "rounds", "window_hours": 24}
   ],
-  "radar": {"enabled": true, "url": "https://aihot.news/api/v1/codex-resets", "provider": "codex", "timeout": 6},
+  "radar": {
+    "enabled": true,
+    "timeout": 6,
+    "feeds": [
+      {"id": "codex", "label": "Codex", "url": "https://aihot.news/api/v1/codex-resets", "provider": "codex"},
+      {"id": "antigravity", "label": "Antigravity", "url": "https://aihot.news/api/v1/antigravity-resets", "provider": "antigravity"},
+      {"id": "claude", "label": "Claude", "url": "https://aihot.news/api/v1/claude-resets", "provider": "claude"},
+      {"id": "grok-bot", "label": "Grok Bot", "url": "https://aihot.news/api/v1/grok-bot-resets", "provider": "grok"}
+    ]
+  },
   "reset_cards": [
     {"id": "sample-credit", "provider": "codex", "title": "Reset credit", "at": "2030-01-01T21:30:00+08:00", "enabled": false}
   ],

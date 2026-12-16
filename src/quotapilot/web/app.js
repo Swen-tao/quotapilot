@@ -6,7 +6,7 @@ const root = document.documentElement
 const palette = $('#palette')
 let lang = localStorage.lang === 'en' ? 'en' : 'zh'
 root.dataset.theme = localStorage.theme === 'light' ? 'light' : 'dark'
-let dashboard, real, demo = false, view = 'home', filter = 'all', search = '', selected = '', timer
+let dashboard, real, demo = false, view = 'home', filter = 'all', radarFeed = 'all', search = '', selected = '', timer
 let inFlight = 0, clockTimer
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const t = (zh, en) => lang === 'zh' ? zh : en
@@ -412,8 +412,10 @@ function sonar(contacts) {
 }
 function radar() {
   const {alerts,cards,radar:r} = dashboard
-  const m = r.monitor, missing = `<p class="hint">${t('暂无记录','No records yet')}</p>`
+  const m = r.monitor, feeds = r.feeds || [], missing = `<p class="hint">${t('暂无记录','No records yet')}</p>`
   const fresh = !r.error && r.updated_at && Date.now()-Date.parse(r.updated_at)<=86400000
+  const activeFeed = feeds.some(f=>f.label===radarFeed) ? radarFeed : 'all'
+  const matchFeed = row => activeFeed==='all' || row.feed===activeFeed
   const future = [...cards,...r.events].filter(a=>secondsLeft(a.at)).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))
   const contacts = [...new Map([...alerts,...future].filter(a=>secondsLeft(a.at)>0 && secondsLeft(a.at)<=86400 &&
     (a.source!=='aihot'||fresh)).map(a=>[a.id,a])).values()]
@@ -425,12 +427,20 @@ function radar() {
       `<p class="hint">${t('先核实余额、适用资格与重置时间。','Check balance, eligibility and deadline first.')}</p>`}
   </div>`).join('')
   const events = [...future,...cards.filter(a=>!secondsLeft(a.at))].map(a=>`<div class="entry row">
-    <div><b>${esc(a.title)}</b><small>${poolName(a.provider)} · ${stamp(a.at,true)} · ${a.source==='aihot'?'AIHOT':t('个人','Personal')}</small></div>
+    <div><b>${esc(a.title)}</b><small>${poolName(a.provider)} · ${stamp(a.at,true)} · ${a.source==='aihot'?(a.feed?`AIHOT · ${esc(a.feed)}`:'AIHOT'):t('个人','Personal')}</small></div>
     ${a.source==='aihot'?countdown(a.at):btn('delete',t('删除','Remove'),'close','link',a.id)}</div>`).join('')
-  const recent = r.recent.map(row=>`<div class="entry">
-    <small>${esc(row.occurred_on||stamp(row.updated_at))} · ${esc(row.label || row.status)}</small>
+  const feedPills = feeds.length ? `<div class="feed-pills">
+    <button type="button" class="feed-pill ${activeFeed==='all'?'active':''}" data-action="radar-feed" data-id="all">${t('全部','All')} <span>${feeds.length}</span></button>
+    ${feeds.map(f=>{
+      const ok = !f.error && f.updated_at
+      const cls = f.error ? 'err' : ok ? 'ok' : 'idle'
+      return `<button type="button" class="feed-pill ${cls} ${activeFeed===f.label?'active':''}" data-action="radar-feed" data-id="${esc(f.label)}" title="${esc(f.error||f.status)}">${dot}${esc(f.label)}</button>`
+    }).join('')}
+  </div>` : ''
+  const recent = r.recent.filter(matchFeed).slice(0,6).map(row=>`<div class="entry">
+    <small>${row.feed?`<span class="feed-tag">${esc(row.feed)}</span> `:''}${esc(row.occurred_on||stamp(row.updated_at))} · ${esc(row.label || row.status)}</small>
     <b>${safeLink(row.url,row.title)}</b><p>${esc(row.scope)}</p></div>`).join('')
-  const signals = r.signals.map(row=>`<div class="entry"><small>${esc(row.author)} · ${stamp(row.published_at)}</small>
+  const signals = r.signals.filter(matchFeed).slice(0,4).map(row=>`<div class="entry"><small>${row.feed?`<span class="feed-tag">${esc(row.feed)}</span> `:''}${esc(row.author)} · ${stamp(row.published_at)}</small>
     <p>${safeLink(row.url,row.text)}</p></div>`).join('')
   $('#view').innerHTML = `<div class="row heading"><h1>${t('重置雷达','Reset radar')}</h1>
     <span class="eyebrow">RESET RADAR</span><div class="actions">
@@ -446,9 +456,10 @@ function radar() {
       <section class="panel intel mint"><h2>${icon('pulse')}AIHOT · ${t('监控心跳','Monitor')}</h2>
         <div class="heartbeat ${!fresh||r.outage?'warning':''}">${dot}<b>${esc(r.error||(!fresh?t('信号待机','Standby'):m?.status||t('已更新','Updated')))}</b>
           <span>${t('核验','Verified')} ${stamp(m?.last_verified_at||r.updated_at)}</span></div>
+        ${feedPills}
         <div class="row"><span>${t('待确认','Pending')} <b>${m?.pending_count??'—'}</b></span>
           <span>${t('保留窗口','Held windows')} <b>${m?.held_window_count??'—'}</b></span></div>
-        ${r.outage?`<p class="warning">${t('服务异常','Outage')} · ${esc(r.outage.status)} ${stamp(r.outage.started_at)}</p>`:''}
+        ${r.outage?`<p class="warning">${t('服务异常','Outage')}${r.outage.feed?` (${esc(r.outage.feed)})`:''} · ${esc(r.outage.status)} ${stamp(r.outage.started_at)}</p>`:''}
         <h2>${icon('radio')}${t('近期重置','Recent resets')}</h2>${recent||missing}
         <h2>${icon('globe')}${t('官方动态','Official signals')}</h2>${signals||missing}</section>
       <section class="panel schedule ion"><h2>${icon('clock')}${t('个人重置卡与公开预告','Cards and announcements')}</h2>
@@ -515,13 +526,23 @@ function scenario() {
       balances:{count:2,unknown:0,by_kind:{api_cash:{CNY:'328.60'},expiring_grant:{CNY:'86.40'}}}},
     alerts:[{...reset,plan}],history,radar:{
       updated_at:at(-.05),monitor:{status:'Online',last_verified_at:at(-.05),pending_count:1,held_window_count:2},
-      events:[reset,{id:'beta',provider:'codex',title:t('模型限额更新预告','Model limit update'),at:at(16),source:'aihot'}],
-      recent:[t('Codex 周额度已重置','Weekly quota reset'),t('短时额度窗口已刷新','Short window refreshed'),
-        t('扩展额度已到账','Extra capacity credited')].map((title,i)=>({
-          title,label:t('已确认','Confirmed'),scope:['Pro · Team','Plus · Pro','Pro'][i],
-          occurred_on:bjTime(Date.parse(at(-24*(i*3+1)))).slice(0,10)})),
-      signals:[{author:'Demo Ops',published_at:at(-1),
-        text:t('演练窗口已开启，请在重置前核对可用额度。','Sandbox window open. Check remaining quota before the reset.')}]
+      feeds:[
+        {id:'codex',label:'Codex',provider:'codex',status:'healthy',updated_at:at(-.05),error:null},
+        {id:'antigravity',label:'Antigravity',provider:'antigravity',status:'healthy',updated_at:at(-.05),error:null},
+        {id:'claude',label:'Claude',provider:'claude',status:'healthy',updated_at:at(-.05),error:null},
+        {id:'grok-bot',label:'Grok Bot',provider:'grok',status:'healthy',updated_at:at(-.05),error:null},
+      ],
+      events:[{...reset,feed:'Codex'},{id:'beta',provider:'codex',feed:'Codex',title:t('模型限额更新预告','Model limit update'),at:at(16),source:'aihot'}],
+      recent:[
+        {feed:'Codex',title:t('Codex 周额度已重置','Codex weekly quota reset'),scope:'Pro · Team'},
+        {feed:'Antigravity',title:t('Antigravity 短时窗口已刷新','Antigravity window refreshed'),scope:'Google AI Pro'},
+        {feed:'Claude',title:t('Claude 限额补偿已到账','Claude capacity credited'),scope:'Pro · Max'},
+        {feed:'Grok Bot',title:t('Grok Bot 周额度重置','Grok Bot weekly reset'),scope:'X Premium'},
+      ].map((row,i)=>({
+          ...row,label:t('已确认','Confirmed'),
+          occurred_on:bjTime(Date.parse(at(-24*(i*2+1)))).slice(0,10)})),
+      signals:[{feed:'Codex',author:'Demo Ops',published_at:at(-1),
+        text:t('四路 AIHOT 监控已同步，请在重置前核对可用额度。','All 4 AIHOT monitors synced. Check remaining quota before reset.')}]
     }}
 }
 
@@ -734,6 +755,7 @@ const actions = {
   close:()=>dialog.close(), manage, digest, recommend, calibrate, edit:editor, add:()=>editor(), command,
   home:()=>navigation('home'), radar:()=>navigation('radar'), demo:toggleDemo,
   filter:id=>{filter=id;renderPools()},
+  'radar-feed':id=>{radarFeed=id;radar()},
   theme:()=>{localStorage.theme=root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';render()},
   lang:()=>{
     $('#toast').hidden=true

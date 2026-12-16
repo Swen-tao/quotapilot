@@ -209,3 +209,62 @@ class HistoryTests(Workspace):
         self.now += timedelta(minutes=1)
         app.ingest("r", {"remaining": 0})
         self.assertEqual([p["remaining_pct"] for p in app.dashboard()["history"]["r"]], [50, 0])
+
+
+class MultiFeedRadarTests(Workspace):
+    def test_four_feeds_aggregate_isolate_partial_failure_and_preserve_etags(self):
+        hits = {}
+        payloads = {
+            "/codex": {"schemaVersion": 1, "monitor": {"status": "healthy", "lastVerifiedAt": iso(NOW), "pendingCount": 1, "heldWindowCount": 2},
+                       "events": [{"id": "c1", "status": "scheduled", "title": "Codex Reset", "schedule": {"from": iso(NOW + timedelta(hours=3))}},
+                                  {"id": "c0", "status": "confirmed", "title": "Codex Confirmed", "occurredOn": "2026-12-15"}],
+                       "activities": [{"id": "s1", "author": "OpenAI", "publishedAt": iso(NOW - timedelta(hours=1)), "text": "Codex note"}]},
+            "/antigravity": {"schemaVersion": 1, "monitor": {"status": "healthy", "lastVerifiedAt": iso(NOW), "pendingCount": 0, "heldWindowCount": 1},
+                             "events": [{"id": "a0", "status": "confirmed", "title": "AG Confirmed", "occurredOn": "2026-12-16"}],
+                             "activities": []},
+            "/claude": {"schemaVersion": 1, "monitor": {"status": "healthy", "lastVerifiedAt": iso(NOW), "pendingCount": 2, "heldWindowCount": 0},
+                        "events": [{"id": "cl0", "status": "confirmed", "title": "Claude Confirmed", "occurredOn": "2026-12-14"}],
+                        "activities": []},
+        }
+
+        def serve(path, headers, body):
+            hits[path] = hits.get(path, 0) + 1
+            if path == "/grok":
+                return 503, {"error": "down"}, {}
+            etag = f'W/"{path.strip("/")}-1"'
+            if headers.get("If-None-Match") == etag:
+                return 304, b"", {"ETag": etag}
+            return 200, payloads[path], {"ETag": etag}
+
+        with endpoint(serve) as base:
+            feeds = [
+                {"id": "codex", "label": "Codex", "url": base + "/codex", "provider": "codex"},
+                {"id": "antigravity", "label": "Antigravity", "url": base + "/antigravity", "provider": "antigravity"},
+                {"id": "claude", "label": "Claude", "url": base + "/claude", "provider": "claude"},
+                {"id": "grok-bot", "label": "Grok Bot", "url": base + "/grok", "provider": "grok"},
+            ]
+            app = self.app(
+                [{"id": "codex", "name": "Codex", "kind": "subscription"},
+                 {"id": "antigravity", "name": "Antigravity", "kind": "subscription"}],
+                external=True,
+                radar={"enabled": True, "timeout": 4, "feeds": feeds},
+            )
+            app.ingest("codex", {"remaining_pct": 65})
+            dash = app.refresh(radar_only=True)
+            r = dash["radar"]
+            self.assertIsNone(r["error"])
+            self.assertEqual(r["monitor"]["status"], "degraded")
+            self.assertEqual(r["monitor"]["pending_count"], 3)
+            self.assertEqual(r["monitor"]["held_window_count"], 3)
+            self.assertEqual([f["id"] for f in r["feeds"]], ["codex", "antigravity", "claude", "grok-bot"])
+            self.assertEqual(r["feeds"][3]["error"], "http_503")
+            self.assertEqual(len(r["events"]), 1)
+            self.assertEqual(r["events"][0]["feed"], "Codex")
+            self.assertEqual([row["feed"] for row in r["recent"]], ["Antigravity", "Codex", "Claude"])
+            self.assertEqual(r["signals"][0]["feed"], "Codex")
+            # Advance past 600s throttle -> healthy feeds revalidate via 304 ETag
+            self.now += timedelta(minutes=11)
+            dash2 = app.refresh(radar_only=True)
+            self.assertEqual(hits["/codex"], 2)
+            self.assertEqual(len(dash2["radar"]["events"]), 1)
+            self.assertEqual(len(dash2["radar"]["recent"]), 3)
