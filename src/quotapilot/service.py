@@ -1,11 +1,13 @@
 """CLI、HTTP 和 MCP 的共同应用层。可信连接配置与界面编辑字段分离。"""
 
+import json
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
 from .collectors import REGISTRY, collect_all
 from .health_engine import evaluate, overview
-from .models import LEDGERS, MANUAL, amount, identifier, instant, iso, now_bj, validate_reading
+from .models import LEDGERS, MANUAL, amount, identifier, instant, iso, now_bj, percent, validate_reading
 from .notifier import notify
 from .paios_contract import BudgetReservationStore, exposure, recommend_dispatch
 from .reset_radar import refresh_radar, surge_plan, upcoming
@@ -14,6 +16,70 @@ from .storage import append, locked, read_json, write_json
 EDITABLE = {"name", "kind", "enabled", "unit", "limit", "source", "pool", "window_hours",
             "expires_at", "renewal_at", "ttl_hours", "public_only", "non_rollover", "tasks",
             "low_balance", "surge_min", "starts_at", "reset_at"}
+
+
+def _point(at, row, spec):
+    remaining = amount(row["remaining"]) if row.get("remaining") is not None else None
+    limit = row.get("limit") or spec.get("limit")
+    pct = None
+    if remaining is not None and limit is not None:
+        pct = min(100, float(remaining / amount(limit) * 100))
+    elif row.get("used_pct") is not None:
+        pct = 100 - percent(row["used_pct"])
+    elif row.get("remaining_pct") is not None:
+        pct = percent(row["remaining_pct"])
+    elif remaining is not None and (row.get("unit") or spec.get("unit")) == "%":
+        pct = percent(remaining)
+    if pct is not None:
+        pct = round(pct, 4)
+        if remaining is None and (limit or spec.get("unit", "%") == "%"):
+            remaining = amount(limit or 100) * Decimal(str(pct)) / 100
+    if pct is None and remaining is None:
+        raise ValueError("empty snapshot")
+    return {"at": at, "remaining_pct": pct, "remaining": None if remaining is None else str(remaining)}
+
+
+def _history(path, providers):
+    """只读最后 2 MB，忽略截开的首行、未写完的尾行及损坏的单池观测。"""
+    cap = 2_000_000
+    try:
+        with path.open("rb") as handle:
+            offset = max(0, handle.seek(0, 2) - cap)
+            handle.seek(offset)
+            raw = handle.read(cap)
+    except OSError:
+        return {}
+    groups = {}
+    for line in raw.split(b"\n")[int(offset > 0):-1]:
+        if not line:
+            continue
+        try:
+            doc = json.loads(line)
+            if not isinstance(doc, dict) or doc.get("version", 1) != 1 or isinstance(doc.get("at"), bool):
+                continue
+            at = iso(doc["at"])
+            readings = doc["readings"]
+            specs = doc.get("pools", {})
+            if not isinstance(readings, dict) or not isinstance(specs, dict):
+                continue
+        except (KeyError, TypeError, ValueError, OSError, OverflowError, RecursionError):
+            continue
+        for key, row in readings.items():
+            current = providers.get(key)
+            if not current or not current.get("enabled", True) or not isinstance(row, dict) or row.get("error"):
+                continue
+            spec = specs.get(key, current)
+            if not isinstance(spec, dict) or any(
+                    k in spec and spec[k] != current.get(k) for k in ("kind", "pool", "unit")):
+                continue
+            if row.get("unit") and current.get("unit") and row["unit"] != current["unit"]:
+                continue
+            try:
+                point = _point(at, row, spec)
+            except (TypeError, ValueError, ArithmeticError):
+                continue
+            groups.setdefault(key, []).append(point)
+    return {key: sorted(rows, key=lambda row: row["at"])[-24:] for key, rows in groups.items()}
 
 
 def label(value):
@@ -199,7 +265,8 @@ class Service:
         providers = self._providers(state)
         cache = state.get("radar", {})
         cards = self._cards(state)
-        feed = cache.get("events", []) if self.external and self.config.get("radar", {}).get("enabled") else []
+        enabled = self.external and self.config.get("radar", {}).get("enabled")
+        feed = cache.get("events", []) if enabled else []
         fresh = not cache.get("error") and cache.get("updated_at") and (
             now - instant(cache["updated_at"])).total_seconds() <= 86400
         events = upcoming(cards + (feed if fresh else []), now)
@@ -233,7 +300,12 @@ class Service:
                               for spec in providers.values()],
                 "pools": pools, "ledgers": overview(pools), "cards": cards,
                 "alerts": sorted(alerts, key=lambda item: item["seconds"]),
-                "radar": {"events": feed, "updated_at": cache.get("updated_at"), "error": cache.get("error")}}
+                "history": _history(self.data / "snapshots.jsonl", providers),
+                "radar": {"events": feed, "updated_at": cache.get("updated_at"), "error": cache.get("error"),
+                          "monitor": cache.get("monitor") if enabled else None,
+                          "outage": cache.get("outage") if enabled else None,
+                          "recent": cache.get("recent", []) if enabled else [],
+                          "signals": cache.get("signals", []) if enabled else []}}
 
     def recommend(self, **kwargs):
         return recommend_dispatch(self.dashboard()["pools"], **kwargs)

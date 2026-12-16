@@ -1,29 +1,30 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark light">
   <title>QuotaPilot</title>
   <link rel="icon" href="/logo.svg">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header><div class="wrap bar">
-    <a class="brand" href="/"><img width="35" height="35" alt="" src="/logo.svg">QuotaPilot</a>
-    <nav id="nav"></nav>
-    <div class="preferences" id="preferences"></div>
-  </div></header>
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <header>
+    <div class="wrap bar">
+      <button class="brand" data-action="home" type="button"><img width="38" height="38" alt="" src="/logo.svg">QuotaPilot</button>
+      <nav id="nav"></nav>
+      <div class="preferences" id="preferences"></div>
+    </div>
+  </header>
   <main class="wrap">
-    <section id="hero" class="hero"></section>
-    <div id="alerts"></div>
-    <section id="overview" class="grid"></section>
-    <section class="tools"><div id="filters"></div><div id="search"></div></section>
-    <section class="grid" id="pools"></section>
+    <div class="banners" id="alerts"></div>
+    <div id="view"></div>
     <footer id="footer"></footer>
   </main>
-  <dialog id="dialog"><form id="form"></form></dialog>
+  <dialog id="dialog" aria-labelledby="dialog-title"><form id="form"></form></dialog>
+  <dialog id="palette" aria-label="Command palette"></dialog>
   <div id="toast" role="status" hidden></div>
   <noscript>请启用 JavaScript / Please enable JavaScript.</noscript>
 </body>

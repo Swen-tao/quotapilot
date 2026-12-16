@@ -2,9 +2,13 @@ const $ = selector => document.querySelector(selector)
 const form = $('#form')
 const dialog = $('#dialog')
 const root = document.documentElement
-let lang = localStorage.lang || 'zh'
-root.dataset.theme = localStorage.theme || 'light'
-let dashboard, filter = 'all', search = '', timer
+
+const palette = $('#palette')
+let lang = localStorage.lang === 'en' ? 'en' : 'zh'
+root.dataset.theme = localStorage.theme === 'light' ? 'light' : 'dark'
+let dashboard, real, demo = false, view = 'home', filter = 'all', search = '', selected = '', timer
+let inFlight = 0, clockTimer
+const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const t = (zh, en) => lang === 'zh' ? zh : en
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
@@ -27,11 +31,20 @@ const icons = {
   more:'M5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2M12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2M19 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2',
   clock:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l3 2',
   edit:'M4 16 17 3l4 4L8 20l-5 1z M14 6l4 4',
+  rocket:'M8 15C10 9 15 3 22 2c0 7-7 13-13 15zM10 10H5l-3 4 6 1m6-1-1 6-4 2-1-5M6 18l-3 3M15 9a1.3 1.3 0 1 0 2.6 0A1.3 1.3 0 1 0 15 9',
+  arrow:'M4 12h15m-6-6 6 6-6 6',
+  copy:'M8 8h12v13H8zM4 16H3V3h12v1',
+  external:'M13 4h7v7m0-7L9 15M9 5H4v15h15v-5',
+  pulse:'M2 12h5l3-8 4 16 3-8h5',
+  down:'m6 9 6 6 6-6',
+  radio:'M3 12a9 9 0 0 1 18 0M7 12a5 5 0 0 1 10 0M12 12v8M9 20h6',
+  target:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 1v5M12 18v5M1 12h5M18 12h5M10 12h4',
+  return:'M20 5v11H4m5-5-5 5 5 5',
   bolt:'M14 2 4 14h7l-1 8 10-13h-7z'
 }
 const icon = name => name ? `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[name]}"/></svg>` : ''
 const btn = (action, text, symbol='', cls='', id='') =>
-  `<button type="button" data-action="${action}" data-id="${esc(id)}" class="${cls}" title="${esc(text)}" aria-label="${esc(text)}">${icon(symbol)}${cls === 'icon-only' ? '' : esc(text)}</button>`
+  `<button type="button" data-action="${action}" data-id="${esc(id)}" class="${cls}" title="${esc(text)}" aria-label="${esc(text)}">${icon(symbol)}${cls.includes('icon-only') ? '' : esc(text)}</button>`
 const kinds = () => ({subscription:t('固定订阅','Subscriptions'), api_cash:t('API 现金','API cash'),
   expiring_grant:t('临期赠金','Grants'), local_guardrail:t('本地轮次','Local rounds')})
 const status = key => ({
@@ -40,35 +53,180 @@ const status = key => ({
 })[key]
 const pill = key => `<span class="pill ${key}">${status(key)}</span>`
 const unit = u => u === 'rounds' ? t('轮','rounds') : esc(u)
-const num = n => n == null ? '—' : Number(n).toLocaleString(lang,{maximumFractionDigits:6})
+const num = n => n == null ? '—' : Number(n).toLocaleString(lang,{maximumFractionDigits:12})
 const stamp = (date, full=false) => !date ? t('暂无记录','No data') :
   new Date(date).toLocaleString(lang === 'zh'?'zh-CN':'en-GB',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',...(full ? {year:'numeric'} : {})})
+
+const pad = n => String(n).padStart(2, '0')
+const bjTime = ms => new Date(ms + 8 * 3600000).toISOString()
+const secondsLeft = date => Math.max(0, Math.round((Date.parse(date) - Date.now()) / 1000))
 function duration(seconds) {
-  if (seconds <= 0) return t('已到期','Due')
-  const mins = Math.ceil(seconds / 60), hours = Math.floor(mins/60)
-  return hours >= 24 ? Math.floor(hours/24)+'d '+hours%24+'h' : (hours? hours+'h ':'') + mins%60+'m'
+  if (!seconds) return t('已到期','Due')
+  const days = Math.floor(seconds / 86400)
+  return (days ? days+'d ' : '') + [Math.floor(seconds/3600)%24, Math.floor(seconds/60)%60, seconds%60].map(pad).join(':')
 }
-const countdown = date => `<span data-date="${esc(date)}">${duration((Date.parse(date)-Date.now())/1000)}</span>`
-const source = v => ({manual:t('手动校准','Manual'),assistant:t('助手汇报','Assistant'),manual_and_assistant:t('手动 / 助手','Manual / Assistant')})[v] || esc(v)
-function illustration(index) {
-  const layers = [24,12,0].map((y,i) => `<g transform="translate(0 ${y})">
-    <path d="M21 42 66 20l45 22v7L66 72 21 49Z" fill="currentColor" opacity="${.17+i*.18}"/>
-    <path d="M21 42 66 20l45 22-45 23Z" fill="url(#a0)" stroke="white" stroke-width="1.5"/>
-    </g>`).join('')
-  const coins = [0,1,2,3].map(i=>`<g transform="translate(0 ${-i*9})">
-    <path d="M23 79v-8h58v8c0 16-58 16-58 0Z" fill="currentColor" opacity=".6"/>
-    <ellipse cx="52" cy="71" rx="29" ry="11.7" fill="url(#a1)" stroke="white"/></g>`).join('')
-  const art = [layers + '<path d="M54 42 66 36l12 6-12 6z" fill="white" opacity=".9"/>',
-    coins + '<g transform="rotate(20 85 66)"><ellipse cx="85" cy="66" rx="21" ry="26" fill="url(#a1)" stroke="white" stroke-width="2"/><path d="M76 56l9 11 8-11M85 67v11M77 66h16m-16 5h16" stroke="white" stroke-width="3" fill="none"/></g>',
-    '<path d="m68 16 37 15v24Q104 81 68 99 32 81 32 55V31Z" fill="url(#a2)" stroke="white" stroke-width="2"/><path d="m68 25 29 12v18q0 20-29 35Q40 75 40 55V37Z" stroke="white" fill="none" opacity=".6"/><path d="m54 54 10 10 18-21" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="6" fill="none"/>']
-  return `<svg class="illustration" aria-hidden="true" viewBox="0 0 132 112">
-    <defs><linearGradient id="a${index}" x1="0" x2=".85" y1="0" y2="1">
-    <stop stop-color="white"/><stop offset=".55" stop-color="currentColor" stop-opacity=".55"/>
-    <stop offset="1" stop-color="currentColor" stop-opacity=".95"/></linearGradient></defs>
-    <ellipse cx="67" cy="85" rx="58" ry="20" fill="none" stroke="currentColor" stroke-dasharray="3 4" opacity=".35"/>
-    <path d="M21 19v14m-7-7h14m82 27v12m-6-6h12" stroke="currentColor" stroke-width="2" opacity=".5"/>
-    <circle cx="95" cy="15" r="3" fill="currentColor" opacity=".45"/>${art[index]}</svg>`
+const countdown = date => `<time data-date="${esc(date)}" title="${stamp(date,true)} CST">${duration(secondsLeft(date))}</time>`
+function tick() {
+  const clock = $('#clock')
+  if (clock) {
+    const now = bjTime(Date.now())
+    const date = now.slice(0,10).replaceAll('-','.')
+    clock.innerHTML = `<small>${date} · </small><b>${now.slice(11,19)}</b><small> CST</small>`
+    clock.dateTime = now.slice(0,19)+'+08:00'
+  }
+  for (const node of document.querySelectorAll('[data-date]')) node.textContent = duration(secondsLeft(node.dataset.date))
 }
+const source = v => ({manual:t('手动校准','Manual'),assistant:t('助手汇报','Assistant'),
+  manual_and_assistant:t('手动 / 助手','Manual / assistant')})[v] || esc(v)
+const dot = '<i class="dot"></i>'
+const crosshairs = '<i class="corners" aria-hidden="true"></i>'
+const poolName = id => esc(dashboard.pools.find(p=>p.id===id)?.name || id)
+const ledgers = () => [t('订阅额度','Subscriptions'),t('API 资金','API balances'),t('本地安全阀','Local limits')]
+const accents = ['ice','ion','mint']
+const clamp = n => Math.max(0,Math.min(100,n))
+function polar(r, angle, center) {
+  const a = angle * Math.PI / 180
+  return [center + r * Math.sin(a), center - r * Math.cos(a)]
+}
+function ticks(center, radius, count, interval, angle=360, start=0) {
+  return Array.from({length:count},(_,i)=>{
+    const a = start + i * angle / count
+    return `M${polar(radius,a,center)}L${polar(radius-(i%interval?3:7),a,center)}`
+  }).join('')
+}
+
+// 三条轨道分别编码各账本的有效读数覆盖率，余额、轮次和订阅比例互不相加。
+function core(books) {
+  const rings = books.map((book,i)=>{
+    const r = 121 - 12*i
+    const ratio = book.count ? (book.count-book.unknown)/book.count : 0
+    const start = [32,156,273][i], arc = ratio * 330
+    const [x,y] = polar(r,start+arc,150)
+    return `<g class="${accents[i]}">
+      <circle cx="150" cy="150" r="${r}" opacity=".16" stroke-width="5"/>
+      <circle cx="150" cy="150" r="${r}" pathLength="360" stroke-width="${i===0?5:3.5}"
+        transform="rotate(${start-90} 150 150)" stroke-dasharray="${arc} 360" class="glow"/>
+      ${ratio?`<circle cx="${x}" cy="${y}" r="3.7" fill="white" stroke-width="2" class="glow"/>`:''}
+      <circle cx="150" cy="150" r="${r-5}" stroke-dasharray="1 4" opacity=".45"/>
+    </g>`
+  }).join('')
+  return `<section class="core panel" aria-label="${t('三本账有效读数占比','Current readings per ledger')}">
+    ${crosshairs}<div class="reticle">
+    <svg class="orbits" viewBox="0 0 300 300" aria-hidden="true" fill="none" stroke="currentColor">
+      <circle cx="150" cy="150" r="144" opacity=".18" stroke-dasharray="62 7 8 7"/>
+      <path d="${ticks(150,139,120,5)}" opacity=".62"/>
+      <path d="M0 150h25m250 0h25M150 0v25m0 250v25" stroke-width="1.5"/>
+      <circle cx="150" cy="150" r="85" opacity=".23"/>
+      ${rings}
+      <path class="orbital-spin" d="M31 79A138 138 0 0 1 103 20M269 221a138 138 0 0 1-72 59" stroke-width="2.5" opacity=".75"/>
+    </svg>
+    <div class="core-center">${pill(dashboard.status)}
+      <time id="clock"></time>
+    </div></div>
+    <div class="rail">${ledgers().map((name,i)=>`<span class="${accents[i]}">${dot}${name}</span>`).join('')}</div>
+  </section>`
+}
+
+function bookArt(i) {
+  const discs = Array.from({length:4},(_,j)=>`<g transform="translate(0 ${-j*8})">
+    <path d="M23 51v7a26 10 0 0 0 52 0v-7" fill="url(#metal1)"/>
+    <ellipse cx="49" cy="51" rx="26" ry="10" fill="url(#metal1)"/></g>`).join('')
+  const paths = [
+    [19,9,-1].map(y=>`<g transform="translate(0 ${y})"><path d="M15 33 49 15 83 33v6L49 57 15 39Z" fill="url(#metal0)"/>
+      <path d="M15 33 49 51 83 33M49 51v6M25 33l24-12 24 12-24 12Z"/></g>`).join(''),
+    discs+'<path d="m39 24 10 4 10-4m-10 4v5m-8-4h16m-16 2h16" stroke-width="1.5"/>',
+    '<path d="M49 10 76 21v18q-1 20-27 33Q23 59 22 39V21Z" fill="url(#metal2)"/><path d="M49 17 69 26v12q-1 16-20 26Q30 54 29 38V26Z"/><path d="m39 39 7 7 14-15" stroke-width="3"/>'
+  ]
+  return `<svg class="book-art" viewBox="0 0 98 86" fill="none" stroke="currentColor" aria-hidden="true">
+    <defs><linearGradient id="metal${i}" x2="1" y2="1">
+    <stop stop-color="currentColor" stop-opacity=".52"/><stop offset=".53" stop-color="currentColor" stop-opacity=".12"/>
+    <stop offset="1" stop-color="currentColor" stop-opacity=".38"/></linearGradient></defs>
+    <ellipse cx="49" cy="67" rx="44" ry="12" opacity=".4" stroke-dasharray="4 3"/>
+    <path d="M7 19h10m-5-5v10M79 60h10m-5-5v10M10 57h7M85 25v6" opacity=".65"/>
+    <g stroke-linejoin="round" class="glow">${paths[i]}</g></svg>`
+}
+function summaries(books) {
+  const total = kind => Object.entries(books[1].by_kind[kind]).map(([u,n])=>`${esc(n)} ${unit(u)}`).join(' · ') || '—'
+  return books.map((b,i)=>`<section class="panel book ${accents[i]}">
+    <h2>${icon(['stack','wallet','shield'][i])}${ledgers()[i]}</h2>
+    ${i===1?`<div class="funds"><span>${t('现金','Cash')}</span> ${total('api_cash')}</div>
+      <div class="funds"><span>${t('赠金','Grants')}</span> ${total('expiring_grant')}</div>`:
+      `<div class="metric"><strong>${pad(b.count)}</strong> ${i?t('个轮次池','limits'):t('个订阅池','pools')}</div>
+      <small>${dot}${t('读数有效','Current')} ${b.count-b.unknown} / ${b.count}</small>`}
+    ${bookArt(i)}
+  </section>`).join('')
+}
+
+
+function chart() {
+  const {pools, history} = dashboard
+  const p = pools.find(p=>p.id===selected) || pools.find(p=>history[p.id]?.length) || pools[0]
+  selected = p?.id || ''
+  const rows = Array.isArray(history[selected]) ? history[selected] : []
+  const pct = rows.at(-1)?.remaining_pct != null
+  const key = pct ? 'remaining_pct' : 'remaining'
+  const points = rows.filter(row=>row[key]!=null)
+  const values = points.map(r=>Number(r[key]))
+  const dates = points.map(r=>Date.parse(r.at))
+  const span = dates.at(-1)-dates[0]
+  const high = Math.max(...values,0), low = Math.min(...values,high)
+  const margin = Math.max((high-low)*.17, pct?2:high*.02, .01)
+  const suffix = pct?'%':' '+unit(p?.unit)
+  const xy = values.map((v,i)=>[10+780*(span?(dates[i]-dates[0])/span:(i+1)/values.length),
+    84-78*(v-low+margin)/(high-low+margin*2)])
+  const line = xy.map(([x,y],i)=>`${i?'L':'M'}${x} ${y}`).join(' ')
+  const labels = [...new Set([0,1,2,3,4,5].map(i=>Math.round(i*(points.length-1)/5)))].filter(i=>points[i])
+  const graph = `<svg class="wave" viewBox="0 0 800 94" preserveAspectRatio="none" role="img" aria-label="${t('剩余趋势','Remaining trend')}">
+    <defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+    <path d="M10 8H790M10 46H790M10 84H790" stroke="currentColor" opacity=".18" stroke-dasharray="3 5"/>
+    ${points.length?`<path d="${line}V94H${xy[0][0]}Z" fill="url(#area)"/>
+      <path d="${line}" stroke="currentColor" class="glow" stroke-width="2.2" fill="none" stroke-linejoin="round"/>
+      ${xy.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${i===xy.length-1?4:2.3}" stroke="currentColor"
+        stroke-width="1.5" fill="var(--ink)" data-point="${i}" class="${i===xy.length-1?'glow':''}"/>`).join('')}`:
+      '<path d="M10 46H340l14-5 11 6 8-5 10 10 9-20 9 28 10-16 9 2H790" stroke="currentColor" opacity=".45" fill="none"/>'}
+  </svg>`
+  $('#trend').innerHTML = `<div class="row chart-head"><h2>${icon('pulse')}${t('余量趋势','Remaining trend')}</h2>
+    ${points.length?`<strong>${num(values.at(-1))}${suffix}</strong>`:''}
+    <select id="trend-pool" aria-label="${t('选择曲线','Select series')}">${pools.map(pool=>
+      `<option value="${esc(pool.id)}" ${selected===pool.id?'selected':''}>${esc(pool.name)}</option>`).join('')}</select></div>
+    <div class="plot" ${points.length?'tabindex="0"':''}>${graph}<output hidden></output>
+    ${points.length<2?`<span class="baseline">${t('采集两次后显示趋势','Two readings start a trend')}</span>`:''}</div>
+    <div class="axis">${labels.map(i=>`<span style="left:${xy[i][0]/8}%">${bjTime(dates[i]).slice(span>=86400000?5:11,16).replace('T',' ')}</span>`).join('')}</div>`
+  $('#trend-pool').onchange = e => {
+    selected = e.target.value
+    chart()
+    $('#trend-pool').focus()
+  }
+  if (!points.length) return
+  const plot = $('.plot')
+  const nodes = [...plot.querySelectorAll('[data-point]')]
+  const tip = plot.querySelector('output')
+  let index = nodes.length-1
+  function show(i) {
+    index = Math.max(0,Math.min(nodes.length-1,i))
+    nodes.forEach((node,j)=>node.classList.toggle('lit',index===j))
+    const row = points[index]
+    tip.innerHTML = `${stamp(row.at)} · <b>${esc(row[key])}${suffix}</b>`
+    tip.hidden = false
+    const half = Math.ceil(tip.offsetWidth/2)
+    tip.style.left = `clamp(${half}px,${xy[index][0]/8}%,calc(100% - ${half}px))`
+  }
+  plot.onpointermove = plot.onpointerdown = e => {
+    const rect = plot.getBoundingClientRect()
+    const x = (e.clientX-rect.left)*800/rect.width
+    const distance = i => Math.abs(xy[i][0]-x)
+    show(nodes.reduce((a,node,i)=>distance(i)<distance(a)?i:a,0))
+  }
+  plot.onfocus = ()=>show(index)
+  plot.onblur = plot.onpointerleave = ()=>{tip.hidden=true; nodes[index].classList.remove('lit')}
+  plot.onkeydown = e => {
+    if (['ArrowLeft','ArrowRight'].includes(e.key)) {
+      e.preventDefault()
+      show(index+(e.key==='ArrowLeft'?-1:1))
+    }
+  }
+}
+
 function avatar(p) {
   const text = p.name.toLowerCase()
   let color = '#6355cc', art = ''
@@ -91,82 +249,296 @@ function avatar(p) {
   }
   return `<span class="avatar" style="background:${color}">${art ? `<svg viewBox="0 0 36 36" aria-hidden="true">${art}</svg>` : esc(p.name[0])}</span>`
 }
-function summaries() {
-  const {subscriptions, balances, guardrails} = dashboard.ledgers
-  const total = kind => Object.entries(balances.by_kind[kind]).map(([u,n])=>num(n)+' '+unit(u)).join(' · ') || '—'
-  const money = `<div class="metric money">${t('现金','Cash')} <strong>${total('api_cash')}</strong></div>
-    <div class="metric money">${t('赠金','Grants')} <strong>${total('expiring_grant')}</strong></div>`
-  return [subscriptions,balances,guardrails].map((ledger,i)=>`
-    <article class="summary" style="--accent:${['#7b5cf5','#10b89a','#ed9b33'][i]}">
-      <h2>${icon(['stack','wallet','shield'][i])}${[t('订阅额度','Subscriptions'),t('API 资金','API balances'),t('本地安全阀','Local limits')][i]}</h2>
-      ${i===1 ? money : `<div class="metric"><strong>${ledger.count}</strong>${i===0?t('个订阅池','pools'):t('个轮次池','limits')}</div>
-      <p class="sub">${t('数据有效','Current')} ${ledger.count-ledger.unknown} / ${ledger.count}</p>`}
-      ${illustration(i)}
-    </article>`).join('')
-}
-function card(p) {
-  const left = p.remaining == null ? (p.remaining_pct == null ? '—' : num(p.remaining_pct)+'%') :
-    num(p.remaining) + (p.unit==='%' ? '%' : ' '+unit(p.unit))
-  const progress = p.used_pct != null ? `<span style="width:${p.remaining_pct}%"></span><span style="width:${p.used_pct}%"></span>` : ''
-  const marker = p.elapsed_pct == null ? '' : `<i style="left:calc(${p.elapsed_pct}% - 1.5px)" title="${t('账期已过','Elapsed')} ${p.elapsed_pct}%"></i>`
-  const price = p.off_peak
-  const priceTag = price ? `<span class="discount ${price.active?'healthy':'stale_unknown'}" title="${t('切换时间','Switch')} ${stamp(price.next_at)}">${price.active?t('闲时半价','50% off'):t('常规时段','Standard')} · ${countdown(price.next_at)}</span>` : ''
-  const reset = p.deadline ? (p.expires_at === p.deadline?t('到期','Expires'):t('重置','Resets'))+' '+countdown(p.deadline) : t('重置时间未知','Reset unknown')
-  const renewal = p.status==='renewal_soon' ? ' · '+t('续费','Renewal')+' '+stamp(p.renewal_at) : ''
-  const advisory = p.status === 'stale_unknown' && p.error === 'unobserved' ? '' :
-    `<p class="advice">${esc(p.advice[lang])} ${p.error ? ' · '+esc(p.error) : ''}</p>`
-  return `<article class="card" data-pool="${esc(p.id)}">
-    <div class="card-head">${avatar(p)}<div class="card-name"><h3 title="${esc(p.name)}">${esc(p.name)}</h3>
-    <div class="caption">${kinds()[p.kind]}${p.window_hours?' · '+p.window_hours+'h':''}</div></div>
-    ${pill(p.status)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
-    <div class="row quantity"><div><small>${t('剩余','Left')}</small><strong>${left}</strong></div>
-    <span class="used">${t('已用','Used')} ${p.used_pct == null?'—':num(p.used_pct)+'%'}</span></div>
-    <div class="track ${progress?'':'unknown'}" title="${t('剩余 / 已用','Remaining / used')}">${progress}${marker}</div>
-    <div class="facts">${icon('clock')} ${reset}${renewal} ${priceTag}</div>
-    ${advisory}
-    ${Number(p.held)>0?`<p class="advice">${t('在途','Held')} ${num(p.held)} ${unit(p.unit)}</p>`:''}
-    <div class="card-foot"><span class="meta" title="${stamp(p.updated_at,true)}">${source(p.source)} · ${stamp(p.updated_at)}</span>
-    ${btn('calibrate',t('校准','Calibrate'),'edit','link',p.id)}</div></article>`
-}
 
+function gauge(p,i) {
+  const standby = p.status === 'stale_unknown'
+  if (standby) return `<div class="standby"><span>${icon('radar')}</span><small>SIGNAL STANDBY</small></div>`
+  if (p.remaining_pct == null) return `<div class="balance">
+    <small>${t('可用余额','Balance')} · ${unit(p.unit)}</small><strong>${esc(p.remaining??'—')}</strong>
+    <div class="energy" title="${t('未配置额度上限','No specified limit')}"></div></div>`
+  const pct = clamp(p.remaining_pct)
+  const elapsed = clamp(p.elapsed_pct)
+  const [x,y] = polar(43, -140 + elapsed*2.8,64)
+  const [endX,endY] = polar(53, -140 + pct*2.8,64)
+  return `<div class="gauge" title="${t('已用','Used')} ${num(p.used_pct)}% · ${t('账期已过','Elapsed')} ${num(p.elapsed_pct)}%">
+    <svg viewBox="0 0 128 128" aria-hidden="true" fill="none" stroke="currentColor">
+      <defs><linearGradient id="fuel${i}" x2=".65" y2="1">
+        <stop stop-color="currentColor" stop-opacity=".54"/><stop offset=".75" stop-color="currentColor"/><stop offset="1" stop-color="var(--ink)"/>
+      </linearGradient></defs>
+      <circle cx="64" cy="64" r="53" pathLength="360" transform="rotate(130 64 64)" stroke-width="7" stroke-dasharray="280 360" stroke-linecap="round" opacity=".15"/>
+      ${pct?`<circle cx="64" cy="64" r="53" pathLength="360" transform="rotate(130 64 64)"
+        stroke-width="7" stroke="url(#fuel${i})" stroke-dasharray="${pct*2.8} 360" stroke-linecap="round" class="glow"/>
+        <circle cx="${endX}" cy="${endY}" r="2.7" fill="white" class="glow"/>`:''}
+      <path d="${ticks(64,46,56,7,280,-140)}" stroke-width="1.5" opacity=".56"/>
+      ${p.elapsed_pct!=null?`<circle cx="${x}" cy="${y}" r="3" fill="var(--ink)" class="glow"/>`:''}
+    </svg>
+    <strong>${num(Math.round(pct*10)/10)}<small>%</small></strong>
+    <span>${p.unit==='%'?t('剩余','LEFT'):`${num(p.remaining)} / ${num(p.limit)} ${unit(p.unit)}`}</span>
+  </div>`
+}
+function pace(p) {
+  if (p.status==='stale_unknown') return `${t('刷新来源或快速校准','Refresh or calibrate')} ${p.error && p.error!=='unobserved'?'· '+esc(p.error):''}`
+  const used = p.used_pct, elapsed = p.elapsed_pct
+  if (used == null || !elapsed || !p.deadline) return esc(p.advice?.[lang] || t('按需使用','Use as needed'))
+  const ratio = used/elapsed
+  if (ratio>1.04 && elapsed<100) {
+    const hours = (1-1/ratio)*secondsLeft(p.deadline)/36/(100-elapsed)
+    return t(`按当前速率预计提前 ${num(+hours.toFixed(1))}h 耗尽`,`At this pace, empty ${num(+hours.toFixed(1))}h early`)
+  }
+  if (ratio<.96) return t(`按当前速率期末将富余 ${Math.round(100*(1-ratio))}%`,`Projected ${Math.round(100*(1-ratio))}% left at reset`)
+  return t('消耗节奏与账期同步','On pace with this cycle')
+}
+function card(p,i) {
+  const price = p.off_peak, expired = p.expires_at && p.expires_at===p.deadline
+  const reset = p.deadline ? `<small>${expired?t('距离到期','Expires in'):t('距离重置','Resets in')}</small>${countdown(p.deadline)}` :
+    `<small>${p.status==='stale_unknown'?t('等待有效读数','Awaiting signal'):t('重置时间未知','Reset unknown')}</small>`
+  const priceTag = price ? `<div class="discount ${price.active?'offpeak':''}">
+    <b>${price.active?icon('bolt')+'50% OFF-PEAK':t('常规时段','Standard')}</b> ${countdown(price.next_at)}</div>`:''
+  return `<article class="card panel ${p.status}" data-pool="${esc(p.id)}">
+    ${crosshairs}<div class="card-head">${avatar(p)}<div class="card-name">
+      <h3 title="${esc(p.name)}">${esc(p.name)}</h3>
+      <div class="caption">${kinds()[p.kind]}${p.window_hours?' · '+esc(p.window_hours)+'h':''}</div></div>
+      ${pill(p.status)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
+    <div class="readout">${gauge(p,i)}
+      <div class="facts">${priceTag}${reset}
+        <p>${pace(p)}</p>
+        ${p.renewal_at?`<small>${t('续费','Renewal')} · ${stamp(p.renewal_at)}</small>`:''}
+        ${Number(p.held)>0?`<small>${t('在途','Held')} ${num(p.held)} ${unit(p.unit)}</small>`:''}
+        ${p.remaining_pct!=null && p.unit!=='%' && p.unit!=='rounds'?`<b>${esc(p.remaining)} ${unit(p.unit)}</b>`:''}
+      </div></div>
+    <div class="card-foot"><span title="${stamp(p.updated_at,true)}">${dot}${source(p.source)} · ${stamp(p.updated_at)}</span>
+      ${btn('calibrate',t('校准','Calibrate'),'target','link',p.id)}</div>
+  </article>`
+}
 function renderPools() {
   const data = dashboard.pools
-  $('#filters').innerHTML = Object.entries({all:t('全部额度','All pools'),...kinds()}).map(([key,name]) =>
-    `<button data-action="filter" data-id="${key}" class="${filter===key?'active':''}">${name}<span class="count">${data.filter(p=>key==='all'||p.kind===key).length}</span></button>`).join('')
+  $('#filters').innerHTML = Object.entries({all:t('全部','All'),...kinds()}).map(([key,name]) =>
+    `<button data-action="filter" data-id="${key}" class="${filter===key?'active':''}">${name}<span>${data.filter(p=>key==='all'||p.kind===key).length}</span></button>`).join('')
   const pools = data.filter(p=>(filter==='all'||p.kind===filter) && p.name.toLowerCase().includes(search.toLowerCase()))
   $('#pools').innerHTML = pools.map(card).join('') || `<div class="empty">${t('没有符合条件的额度池','No matching pools')}</div>`
+}
+
+function home() {
+  const {subscriptions,balances,guardrails} = dashboard.ledgers
+  const books = [subscriptions,balances,guardrails]
+  $('#view').innerHTML = `<div class="deck">${core(books)}
+    ${summaries(books)}<section class="panel ice" id="trend"></section></div>
+    <section class="tools">
+      <div class="row heading"><h1>${t('额度池','Quota pools')}</h1><span class="eyebrow">TELEMETRY</span>
+        <div class="actions">${btn('report',t('助手汇报','Import'),'upload','secondary')}
+          ${btn('add',t('新增工具','Add tool'),'plus','secondary')}
+          ${btn('refresh',t('刷新额度','Refresh'),'refresh','primary')}</div></div>
+      <div class="row toolbar"><div id="filters"></div>
+        <div id="search"><label>${icon('search')}<input type="search" id="query" placeholder="${t('搜索工具','Search pools')}" value="${esc(search)}"></label>
+        ${btn('manage',t('管理','Manage'),'settings','secondary')}</div></div>
+    </section><section class="grid" id="pools"></section>`
+  $('#query').oninput = e => {search=e.target.value; renderPools()}
+  chart()
+  renderPools()
+}
+function banners() {
+  const d = dashboard
+  const alert = d.alerts[0]
+  return (demo?`<div class="sandbox">${icon('rocket')}<strong>DEMO SANDBOX</strong>
+    <span>· ${t('演练数据，不影响真实账本','Simulated data. Your ledgers stay untouched.')}</span>
+    ${btn('demo',t('退出演练','Exit demo'),'close')}</div>`:'')+
+    (alert?`<div class="surge">${icon('bolt')}<strong>SURGE OVERDRIVE</strong>
+      <span>${esc(alert.title)}</span>${countdown(alert.at)}
+      ${btn('radar',t('冲刺清单','Surge plan')+' ('+d.alerts.length+')','arrow')}</div>`:'')+
+    (!demo && view==='home' && d.pools.every(p=>p.status==='stale_unknown')?`<div class="welcome">
+      ${icon('radio')}<span>${t('暂无有效读数。校准一个工具，或用演练数据探索驾驶舱。','Calibrate a pool or explore the cockpit with sample data.')}</span>
+      ${btn('demo',t('一键体验','Try demo'),'rocket','secondary')}</div>`:'')
 }
 function render() {
   const d = dashboard
   root.lang = lang === 'zh' ? 'zh-CN':'en'
-  $('#nav').innerHTML = btn('home',t('监控台','Dashboard'),'grid','active') + btn('radar',t('重置雷达','Reset radar'),'radar') +
+  root.dataset.status = d.status
+  $('#nav').innerHTML = btn('home',t('监控台','Dashboard'),'grid',view==='home'?'active':'') +
+    btn('radar',t('重置雷达','Reset radar'),'radar',view==='radar'?'active':'') +
     btn('recommend',t('调度推荐','Dispatch'),'route') + btn('digest',t('飞书晚报','Digest'),'mail')
-  $('#preferences').innerHTML = btn('theme',t('切换主题','Switch theme'),root.dataset.theme==='dark'?'sun':'moon','icon-only') +
-    '<span class="separator"></span>' + btn('lang',t('EN','中文'),'globe')
-  $('#hero').innerHTML = `<div><div class="title"><h1>${t('额度总览','Quota overview')}</h1>${pill(d.status)}</div>
-    <p class="sub">${t('北京时间','Beijing time')} · ${stamp(d.now,true)}　/　${d.refreshed_at?t('上次刷新 ','Refreshed ')+stamp(d.refreshed_at):t('尚未刷新','Not refreshed')}</p></div>
-    <div class="actions">${btn('report',t('助手汇报','Import'),'upload','secondary')}
-    ${btn('add',t('新增工具','Add tool'),'plus','secondary')}${btn('refresh',t('刷新额度','Refresh'),'refresh','primary')}</div>`
-  const alert = d.alerts[0]
-  $('#alerts').innerHTML = alert ? `<div class="row alert"><strong>${icon('bolt')} ${t('紧急重置','Urgent')} · ${esc(alert.title)} · ${countdown(alert.at)}</strong>
-    ${btn('radar',t('查看冲刺清单','View plan')+' ('+d.alerts.length+')','route','link')}</div>` : ''
-  $('#overview').innerHTML = summaries()
-  $('#search').innerHTML = `<label>${icon('search')}<input type="search" id="query" placeholder="${t('搜索工具','Search tools')}" value="${esc(search)}"></label>` +
-    btn('manage',t('管理','Manage'),'settings','secondary')
-  $('#query').oninput = e => {search=e.target.value; renderPools()}
-  renderPools()
-  $('#footer').innerHTML = `<span><i class="dot"></i> ${d.external?t('本机运行 · 已启用外部采集','Local · External sources enabled'):t('本机运行 · 离线模式','Local · Offline mode')}</span>
-    <span>${t('深色条表示剩余，浅色条表示已用，竖线标记账期进度','Solid = remaining · Pale = used · Marker = elapsed')}</span>`
+  $('#preferences').innerHTML =
+    `<button data-action="command" class="hotkey" aria-label="${t('打开指令舱','Open commands')}">${icon('search')}<kbd>Ctrl K</kbd></button>` +
+    btn('demo',demo?t('演练中','Demo on'):t('演练沙盒','Demo'),'rocket','demo-btn') +
+    btn('theme',t('切换主题','Switch theme'),root.dataset.theme==='dark'?'sun':'moon','icon-only') +
+    btn('lang',t('EN','中文'),'globe')
+  $('#alerts').innerHTML = banners()
+  if (view==='home') home()
+  else radar()
+  $('#footer').innerHTML = `<span>${dot}${demo?t('演练沙盒 · 仅浏览器内存','Demo · In memory only'):d.external?t('本机运行 · 外部采集已开启','Local · External sources enabled'):t('本机运行 · 离线模式','Local · Offline')}</span>
+    <span>${t('外环为剩余额度，内环光点为账期进度','Outer arc shows remaining quota · Inner marker shows elapsed time')}</span>
+    <span>${t('上次刷新','Refreshed')} · ${stamp(d.refreshed_at)}</span>`
+  clearInterval(clockTimer)
+  tick()
+  clockTimer = setInterval(tick,1000)
 }
 
+
+function safeLink(url, text) {
+  if (url) {
+    try {
+      const target = new URL(url)
+      if (target.protocol==='https:' && !target.username && !target.password)
+        return `<a href="${esc(target.href)}" target="_blank" rel="noopener noreferrer">${esc(text)}${icon('external')}</a>`
+    } catch { /* 无效链接仅保留摘要 */ }
+  }
+  return esc(text)
+}
+
+function sonar(contacts) {
+  const rings = [6,12,24].map(h=>`<circle cx="180" cy="180" r="${h*6.5}"/>
+    <text x="186" y="${176-h*6.5}">${h}h</text>`).join('')
+  const points = contacts.map((item,i)=>{
+    const h = secondsLeft(item.at)/3600
+    const [x,y] = polar(h*6.5,58+i*137.5,180)
+    return `<g tabindex="0" role="button" class="contact ${h<=6?'surge_alert':item.source==='aihot'?'ice':'ion'}"
+        data-contact="${i}" aria-label="${esc(item.title)} ${stamp(item.at)}" transform="translate(${x} ${y})">
+      <circle r="15" fill="transparent" stroke="none"/><circle r="10" class="ping" fill="none"/>
+      <circle r="4.2" fill="currentColor" class="glow"/><circle r="1.6" fill="white" stroke="none"/>
+    </g>`
+  }).join('')
+  return `<div class="sonar"><svg viewBox="0 0 360 360" fill="none" stroke="currentColor">
+    <defs><linearGradient id="sweep" x1="0" x2=".91" y1="0" y2=".1">
+      <stop stop-color="currentColor" stop-opacity="0"/><stop offset="1" stop-color="currentColor" stop-opacity=".42"/>
+    </linearGradient></defs>
+    <g class="range">${rings}
+      <path d="M0 180H360M180 0V360M70 70L290 290M70 290L290 70" stroke-dasharray="3 5"/>
+      <path d="${ticks(180,169,120,5)}"/>
+      <circle cx="180" cy="180" r="175" stroke-dasharray="100 8 2 8"/>
+    </g>
+    <g class="scan"><path d="M180 180 48 97A156 156 0 0 1 180 24Z" fill="url(#sweep)" stroke="none"/>
+      <path d="M180 180V24" class="glow" stroke-width="2"/></g>
+    <circle cx="180" cy="180" r="3" fill="currentColor"/>${points}
+  </svg></div>`
+}
+function radar() {
+  const {alerts,cards,radar:r} = dashboard
+  const m = r.monitor, missing = `<p class="hint">${t('暂无记录','No records yet')}</p>`
+  const fresh = !r.error && r.updated_at && Date.now()-Date.parse(r.updated_at)<=86400000
+  const future = [...cards,...r.events].filter(a=>secondsLeft(a.at)).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))
+  const contacts = [...new Map([...alerts,...future].filter(a=>secondsLeft(a.at)>0 && secondsLeft(a.at)<=86400 &&
+    (a.source!=='aihot'||fresh)).map(a=>[a.id,a])).values()]
+  const plans = alerts.map((a,i)=>`<div class="entry">
+    <div class="row"><b>${esc(a.title)}</b>${countdown(a.at)}</div>
+    <small>${poolName(a.provider)} · ${stamp(a.at)} CST</small>
+    ${a.plan.length?`<ol>${a.plan.map((task,j)=>`<li><span>P${esc(task.priority)}</span> ${esc(task.title)}
+      ${btn('copy-task',t('复制派工口令','Copy task'),'copy','icon-only',i+'-'+j)}</li>`).join('')}</ol>`:
+      `<p class="hint">${t('先核实余额、适用资格与重置时间。','Check balance, eligibility and deadline first.')}</p>`}
+  </div>`).join('')
+  const events = [...future,...cards.filter(a=>!secondsLeft(a.at))].map(a=>`<div class="entry row">
+    <div><b>${esc(a.title)}</b><small>${poolName(a.provider)} · ${stamp(a.at,true)} · ${a.source==='aihot'?'AIHOT':t('个人','Personal')}</small></div>
+    ${a.source==='aihot'?countdown(a.at):btn('delete',t('删除','Remove'),'close','link',a.id)}</div>`).join('')
+  const recent = r.recent.map(row=>`<div class="entry">
+    <small>${esc(row.occurred_on||stamp(row.updated_at))} · ${esc(row.label || row.status)}</small>
+    <b>${safeLink(row.url,row.title)}</b><p>${esc(row.scope)}</p></div>`).join('')
+  const signals = r.signals.map(row=>`<div class="entry"><small>${esc(row.author)} · ${stamp(row.published_at)}</small>
+    <p>${safeLink(row.url,row.text)}</p></div>`).join('')
+  $('#view').innerHTML = `<div class="row heading"><h1>${t('重置雷达','Reset radar')}</h1>
+    <span class="eyebrow">RESET RADAR</span><div class="actions">
+    ${btn('add-card',t('登记重置卡','Add reset card'),'plus','secondary')}
+    ${btn('refresh',t('刷新','Refresh'),'refresh','primary')}</div></div>
+    <div class="radar-grid">
+      <section class="panel scope ice">${crosshairs}
+        <div class="row"><h2>${icon('radar')}${t('24 小时扫描','24-hour sweep')}</h2><small>${pad(contacts.length)} ${t('个信号','signals')}</small></div>
+        ${sonar(contacts)}<div id="contact-info" aria-live="polite"></div>
+      </section>
+      <section class="panel plan surge_alert"><h2>${icon('bolt')}${t('紧急冲刺清单','Surge plan')}</h2>
+        ${plans||`<p class="hint">${t('暂无紧急窗口','No urgent windows')}</p>`}</section>
+      <section class="panel intel mint"><h2>${icon('pulse')}AIHOT · ${t('监控心跳','Monitor')}</h2>
+        <div class="heartbeat ${!fresh||r.outage?'warning':''}">${dot}<b>${esc(r.error||(!fresh?t('信号待机','Standby'):m?.status||t('已更新','Updated')))}</b>
+          <span>${t('核验','Verified')} ${stamp(m?.last_verified_at||r.updated_at)}</span></div>
+        <div class="row"><span>${t('待确认','Pending')} <b>${m?.pending_count??'—'}</b></span>
+          <span>${t('保留窗口','Held windows')} <b>${m?.held_window_count??'—'}</b></span></div>
+        ${r.outage?`<p class="warning">${t('服务异常','Outage')} · ${esc(r.outage.status)} ${stamp(r.outage.started_at)}</p>`:''}
+        <h2>${icon('radio')}${t('近期重置','Recent resets')}</h2>${recent||missing}
+        <h2>${icon('globe')}${t('官方动态','Official signals')}</h2>${signals||missing}</section>
+      <section class="panel schedule ion"><h2>${icon('clock')}${t('个人重置卡与公开预告','Cards and announcements')}</h2>
+        ${events||missing}</section>
+    </div>`
+  function highlight(i) {
+    const a = contacts[i]
+    $('#contact-info').innerHTML = a ?
+      `<b>${esc(a.title)}</b><span>${stamp(a.at)} · ${countdown(a.at)}</span>` :
+      t('未来 24 小时暂无信号','No signals within 24 hours')
+    document.querySelectorAll('[data-contact]').forEach((node,j)=>node.classList.toggle('lit',j===i))
+  }
+  for (const node of document.querySelectorAll('[data-contact]'))
+    node.onfocus = node.onpointerenter = node.onclick = ()=>highlight(Number(node.dataset.contact))
+  highlight(0)
+}
+
+let demoStart
+function scenario() {
+  const at = hrs => new Date(demoStart+hrs*3600000).toISOString()
+  const money = {active:true,next_at:at(6)}
+  const pools = [
+    {id:'codex',name:'Codex',status:'surge_alert',remaining_pct:68,window_hours:168,deadline:at(4),surge_window:true},
+    {id:'grok',name:'Grok Build',status:'surplus',remaining_pct:78,window_hours:168,deadline:at(51),public_only:true},
+    {id:'agy',name:'Antigravity',status:'healthy',remaining_pct:64,window_hours:5,deadline:at(3.2)},
+    {id:'cash',name:'DeepSeek API',kind:'api_cash',unit:'CNY',remaining:'328.60',off_peak:money,public_only:true},
+    {id:'grant',name:'DeepSeek · Grant',kind:'expiring_grant',unit:'CNY',remaining:'86.40',
+      off_peak:money,public_only:true,deadline:at(52),expires_at:at(52)},
+    {id:'agy-rounds',name:'Antigravity · Daily',kind:'local_guardrail',unit:'rounds',remaining:'2',limit:4},
+    {id:'codex-rounds',name:'Codex · Daily',kind:'local_guardrail',unit:'rounds',remaining:'3',limit:6},
+  ].map((row,i)=>{
+    const p = {kind:'subscription',unit:'%',status:'healthy',updated_at:at(-.035),...row}
+    if (p.limit) Object.assign(p,{remaining_pct:100*p.remaining/p.limit,window_hours:24,deadline:at(12)})
+    if (p.remaining_pct!=null) {
+      p.used_pct = 100-p.remaining_pct
+      p.remaining ??= String(p.remaining_pct)
+      p.elapsed_pct = 100*(1-(Date.parse(p.deadline)-demoStart)/3600000/p.window_hours)
+    }
+    p.source = ['Codex CLI','Grok CLI','Antigravity','DeepSeek','DeepSeek','Local','Local'][i]
+    return p
+  })
+  const history = Object.fromEntries(pools.map(p=>{
+    const end = Number(p.remaining)
+    const trace = [31,30,30,26,25,25,21,21,20,18,18,12,10,10,9,9,7,4,4,3,1,0,0,0]
+    return [p.id,trace.map((delta,i)=>{
+      const remaining = p.limit ? Math.round(end+(p.limit-end)*delta/31) :
+        p.unit==='%' ? Math.min(100,end+delta) : (end+delta*1.6).toFixed(2)
+      return {at:at((i-23)*(p.window_hours===5 ? .12 : .5)),remaining,
+        remaining_pct:p.limit?remaining*100/p.limit:p.unit==='%'?remaining:null}
+    })]
+  }))
+  const plan = [
+    {title:t('复审待合并的核心改动','Review pending core changes'),priority:95},
+    {title:t('补齐异常路径回归测试','Cover failure paths'),priority:88},
+    {title:t('整理公开接口文档','Update public API docs'),priority:72},
+  ]
+  const reset = {id:'reset',title:t('Codex 周额度重置','Codex weekly reset'),at:at(4),provider:'codex',source:'aihot'}
+  const cards = [
+    {id:'grant-card',provider:'grant',title:t('赠金使用提醒','Grant review'),at:at(11),source:'manual'},
+    {id:'grok-card',provider:'grok',title:t('Grok 账期复盘','Grok review'),at:at(20),source:'manual'}
+  ]
+  return {status:'surge_alert',pools,providers:pools,sources:{},refreshed_at:at(-.035),cards,external:false,
+    ledgers:{subscriptions:{count:3,unknown:0},guardrails:{count:2,unknown:0},
+      balances:{count:2,unknown:0,by_kind:{api_cash:{CNY:'328.60'},expiring_grant:{CNY:'86.40'}}}},
+    alerts:[{...reset,plan}],history,radar:{
+      updated_at:at(-.05),monitor:{status:'Online',last_verified_at:at(-.05),pending_count:1,held_window_count:2},
+      events:[reset,{id:'beta',provider:'codex',title:t('模型限额更新预告','Model limit update'),at:at(16),source:'aihot'}],
+      recent:[t('Codex 周额度已重置','Weekly quota reset'),t('短时额度窗口已刷新','Short window refreshed'),
+        t('扩展额度已到账','Extra capacity credited')].map((title,i)=>({
+          title,label:t('已确认','Confirmed'),scope:['Pro · Team','Plus · Pro','Pro'][i],
+          occurred_on:bjTime(Date.parse(at(-24*(i*3+1)))).slice(0,10)})),
+      signals:[{author:'Demo Ops',published_at:at(-1),
+        text:t('演练窗口已开启，请在重置前核对可用额度。','Sandbox window open. Check remaining quota before the reset.')}]
+    }}
+}
+
+
+const sandboxNotice = () => t('演练数据仅在内存中，请退出演练后再操作。','Exit the sandbox to change live data.')
 async function api(path, body, method) {
-  const options = body === undefined ? {method:method||'GET'} : {
-    method:method||'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}
-  const response = await fetch('/api/'+path, options)
-  const data = await response.json()
-  if (!response.ok) throw new Error(response.status===403 ? t('操作被拒绝，请核对本地策略。','Denied by local policy.') :
-    t('操作失败，请检查字段、单位和时间。','Check fields, units and dates.')+' ('+data.error+')')
-  return data
+  if (demo) throw new Error(sandboxNotice())
+  inFlight++
+  try {
+    const options = body === undefined ? {method:method||'GET'} : {
+      method:method||'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}
+    const response = await fetch('/api/'+path, options)
+    const data = await response.json()
+    if (!response.ok) throw new Error(response.status===403 ? t('操作被拒绝，请核对本地策略。','Denied by local policy.') :
+      t('操作失败，请检查字段、单位和时间。','Check fields, units and dates.')+' ('+data.error+')')
+    return data
+  } finally { inFlight-- }
 }
 function toast(message) {
   clearTimeout(timer)
@@ -182,7 +554,7 @@ function failure(error) {
   } else toast(error.message)
 }
 async function reload() {
-  dashboard = await api('dashboard')
+  real = dashboard = await api('dashboard')
   render()
 }
 const pair = (...args) => `<div class="pair">${args.join('')}</div>`
@@ -196,7 +568,7 @@ const targets = () => select('provider',t('目标额度池','Target pool'),Objec
 const localTime = date => date ? new Date(Date.parse(date)+8*3600000).toISOString().slice(0,16) : ''
 const when = (key,label,value,required='') => field(key,label+' (UTC+8)','datetime-local',localTime(value),required)
 function modal(title,content,submit,onSubmit) {
-  form.innerHTML = `<div class="row"><h2>${title}</h2>${btn('close',t('关闭','Close'),'close','icon-only')}</div>
+  form.innerHTML = `<div class="row"><h2 id="dialog-title">${title}</h2>${btn('close',t('关闭','Close'),'close','icon-only')}</div>
     ${content}<div class="form-error" role="alert" hidden></div>
     ${submit ? `<div class="actions">${btn('close',t('取消','Cancel'))}<button class="primary" type="submit">${submit}</button></div>` : ''}`
   form.onsubmit = async event => {
@@ -251,6 +623,7 @@ function calibrate(id) {
   modal(t('快速校准','Calibrate'),
     `<p>${esc(p.name)}</p>` +
     field(key,t('剩余','Remaining')+' ('+suffix+')','number',p[key]??'',`min="0" step="any" required ${money?'':'max="100"'}`) +
+    `<input aria-label="${t('余量滑块','Remaining slider')}" type="range" min="0" max="${money?Math.max(Number(p.limit||100), Number(p.remaining||0)):100}" step="${money && p.unit!=='rounds' ? .01 : 1}" value="${esc(p[key]??(money?0:50))}">` +
     when(timeKey,timeKey==='expires_at'?t('到期时间','Expires'):t('重置时间','Reset'),p[timeKey]) +
     `<p class="hint">${t('将记录本次校准时间。下一次成功采集会更新读数。','This updates freshness until the next collection.')}</p>`,
     t('确认校准','Calibrate'),async values=>{
@@ -258,32 +631,34 @@ function calibrate(id) {
       await api('providers/'+id+'/calibrate',values)
       await saved()
     })
+  const slider = form.querySelector('[type=range]'), value = form.elements[key]
+  slider.oninput = slider.onclick = ()=>{value.value=slider.value}
+  value.oninput = ()=>{slider.value=value.value}
 }
 function manage() {
   modal(t('管理工具','Manage tools'),dashboard.providers.map(p=>`<div class="entry row">
     <div>${esc(p.name)}<div class="hint">${p.enabled===false?t('已停用','Disabled'):kinds()[p.kind]}</div></div>
     ${btn('edit',t('编辑','Edit'),'edit','link',p.id)}</div>`).join('')+btn('add',t('新增工具','Add tool'),'plus','secondary'))
 }
-function radar() {
-  const data=dashboard
-  const alerts=data.alerts.map(a=>`<div class="entry"><strong>${esc(a.title)} · ${countdown(a.at)}</strong>
-    <div class="hint">${stamp(a.at,true)} · ${esc(a.source)}</div>
-    ${a.plan.length ? `<ol>${a.plan.map(task=>`<li>${esc(task.title)} · P${esc(task.priority)}</li>`).join('')}</ol>` :
-    `<p>${t('先核实余额、适用资格与重置时间。','Check balance, eligibility and deadline first.')}</p>`}</div>`).join('')
-  const cards=data.cards.map(c=>`<div class="entry row"><div>${esc(c.title)} · ${esc(c.provider)}
-    <p class="hint">${stamp(c.at,true)}</p></div>${btn('delete',t('删除','Remove'),'close','link',c.id)}</div>`).join('')
-  const feed=data.radar.events.filter(e=>Date.parse(e.at)>Date.now()).map(e=>`<p>${esc(e.title)} · ${stamp(e.at,true)}</p>`).join('')
-  modal(t('重置雷达','Reset radar'),`<div class="section"><h3>${t('24 小时冲刺清单','24-hour surge plan')}</h3>
-    ${alerts||t('当前没有紧急窗口','No urgent windows')}</div>
-    <div class="section"><h3>AIHOT</h3><p class="hint">${stamp(data.radar.updated_at)} ${esc(data.radar.error)}</p>${feed}</div>
-    <div class="section"><h3>${t('个人重置卡','Personal cards')}</h3>${cards}</div>` +
-    targets()+field('title',t('预告名称','Event name'),'text','','required maxlength="96"')+
-    when('at',t('重置或过期时间','Reset or expiry'),null,'required'),
-    t('登记重置卡','Add reset card'),async values=>{
-      await api('reset-cards',values)
-      await reload()
-      radar()
-    })
+
+function previewRanking(values) {
+  const recommendations = [], blocked = []
+  for (const p of dashboard.pools) {
+    const reasons = []
+    if (values.privacy==='private' && p.public_only) reasons.push('private_data')
+    if (p.kind==='api_cash' && !values.cash_authorized) reasons.push('cash_unauthorized')
+    if (p.kind==='local_guardrail') reasons.push('guardrail_only')
+    if ((values.unit || (Number(values.estimate)?'%':'')) && p.unit!==(values.unit||'%')) reasons.push('unit_mismatch')
+    if (Number(p.remaining)<Number(values.estimate)) reasons.push('insufficient_budget')
+    if (reasons.length) blocked.push({id:p.id,reasons})
+    else {
+      const bonuses = {surge_window:p.surge_window?100:0,surplus:p.status==='surplus'?40:0,
+        off_peak:p.off_peak?.active?15:0,non_cash:p.kind!=='api_cash'?20:0}
+      recommendations.push({id:p.id,reasons:Object.keys(bonuses).filter(k=>bonuses[k]),
+        score:Object.values(bonuses).reduce((a,b)=>a+b,0)})
+    }
+  }
+  return {recommendations:recommendations.sort((a,b)=>b.score-a.score),blocked}
 }
 function recommend() {
   modal(t('调度推荐','Dispatch advisor'),
@@ -294,36 +669,101 @@ function recommend() {
     `<div class="hint">${t('仅问路，不占额、不执行任务。','Read only. No reservations or execution.')}</div><div id="result"></div>`,
     t('查询推荐','Recommend'),async values=>{
       values.cash_authorized=!!values.cash_authorized
-      const result = await api('recommend',values)
+      const result = demo ? previewRanking(values) : await api('recommend',values)
       const reasons = {private_data:'仅公开数据',cash_unauthorized:'未授权现金',guardrail_only:'仅安全阀',unsupported_task:'任务类型不匹配',
         tight:'额度偏紧',stale_unknown:'未校准',unit_mismatch:'单位不同',insufficient_budget:'可用量不足',surge_window:'紧急窗口',
         surplus:'富余',off_peak:'闲时半价',non_cash:'不使用现金',specialized:'任务匹配'}
-      const list = rows=>rows.map(r=>`<p>${esc(dashboard.pools.find(p=>p.id===r.id)?.name)} ${r.score??''}
-        <span class="hint">${r.reasons.map(key=>t(reasons[key],key.replaceAll('_',' '))).join(' · ')}</span></p>`).join('')||'—'
-      $('#result').innerHTML=`<h3>${t('优先顺序','Ranked')}</h3>${list(result.recommendations)}<h3>${t('已拦截','Blocked')}</h3>${list(result.blocked)}`
+
+      function ranked(rows) {
+        return rows.map(r=>`<div class="entry"><div class="row"><b>${poolName(r.id)}</b><strong>${r.score??''}</strong></div>
+          ${r.score!=null?`<div class="score"><i style="width:${clamp(r.score/1.4)}%"></i></div>`:''}
+          ${r.reasons.map(key=>`<span class="tag ${r.score==null?'blocked':''}">${esc(t(reasons[key]||key,key.replaceAll('_',' ')))}</span>`).join('')}</div>`).join('')||'—'
+      }
+      $('#result').innerHTML=`<h3>PAIOS · ${t('优先顺序','Ranked')}</h3>${ranked(result.recommendations)}
+        <h3>${t('已拦截','Blocked')}</h3>${ranked(result.blocked)}`
     })
 }
+
+async function digestText() {
+  if (!demo) return (await api('digest',{lang}))[0].text
+  return ['QuotaPilot · DEMO SANDBOX', t('演练晚报 · 模拟数据','Demo digest · Simulated data'),
+    ...dashboard.pools.map(p=>`${p.name}  ${p.remaining} ${p.unit} · ${status(p.status)}`),
+    ...dashboard.alerts.map(a=>`${a.title} · ${stamp(a.at,true)} CST`)].join('\n')
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text) }
+  catch {
+    const input = document.createElement('textarea')
+    input.value = text
+    const parent = dialog.open ? form : document.body
+    parent.append(input)
+    input.select()
+    const ok = document.execCommand('copy')
+    input.remove()
+    if (!ok) throw Error(t('剪贴板不可用，请手动复制。','Clipboard unavailable. Copy manually.'))
+  }
+  if (dialog.open) {
+    $('#copied').textContent = t('已复制','Copied')
+  } else toast(t('已复制到剪贴板','Copied to clipboard'))
+}
 async function digest() {
-  const [preview]=await api('digest',{lang})
-  modal(t('飞书晚报预览','Lark digest preview'),`<pre>${esc(preview.text)}</pre>
-    <p class="hint">${dashboard.external?t('正式发送使用本地配置的收件人，按日去重。','Uses your configured recipient once per day.'):t('离线模式仅预览，真实发送已关闭。','Offline preview. Sending is disabled.')}</p>`+
-    (dashboard.external?btn('send',t('发送今日晚报','Send today’s digest'),'mail','primary'):''))
+  const text = await digestText()
+  modal(t('飞书晚报预览','Lark digest preview'),`<pre>${esc(text)}</pre>
+    <p class="hint">${dashboard.external?t('正式发送使用本地配置的收件人，按日去重。','Uses your configured recipient once per day.'):t('仅预览，真实发送已关闭。','Preview only. Sending is disabled.')}</p>
+    <div class="actions"><small id="copied" role="status"></small>${btn('copy-digest',t('复制晚报','Copy digest'),'copy','secondary')}
+    ${dashboard.external&&!demo?btn('send',t('发送今日晚报','Send today’s digest'),'mail','primary'):''}</div>`)
+}
+function navigation(next) {
+  $('#toast').hidden = true
+  view = next
+  search = ''
+  filter = 'all'
+  render()
+  window.scrollTo(0,0)
+}
+function toggleDemo() {
+  if (inFlight) return toast(t('正在读取本地数据，请稍后切换。','Please wait for local requests to finish.'))
+  demo = !demo
+  if (demo) demoStart = Date.now()
+  dashboard = demo ? scenario() : real
+  selected = ''
+  $('#toast').hidden = true
+  navigation('home')
 }
 const actions = {
-  close:()=>dialog.close(), manage, radar, digest, recommend, calibrate, edit:editor, add:()=>editor(),
-  home:()=>{search='';filter='all';render();window.scrollTo(0,0)},
+  close:()=>dialog.close(), manage, digest, recommend, calibrate, edit:editor, add:()=>editor(), command,
+  home:()=>navigation('home'), radar:()=>navigation('radar'), demo:toggleDemo,
   filter:id=>{filter=id;renderPools()},
   theme:()=>{localStorage.theme=root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';render()},
-  lang:()=>{$('#toast').hidden=true;localStorage.lang=lang=lang==='zh'?'en':'zh';render()},
+  lang:()=>{
+    $('#toast').hidden=true
+    localStorage.lang=lang=lang==='zh'?'en':'zh'
+    if (demo) dashboard=scenario()
+    render()
+  },
   report:()=>modal(t('助手汇报','Import report'),targets()+
     `<label>${t('汇报文本或 JSON','Report text or JSON')}<textarea name="report" required maxlength="10000" placeholder="${t('剩余 62%，2 小时 30 分后重置','62% remaining, resets in 2h 30m')}"></textarea></label>`,
     t('导入汇报','Import report'),async values=>{await api('ingest',values);await saved()}),
-  refresh:async()=>{dashboard=await api('refresh',{});render();toast(t('已刷新，请查看各来源状态。','Updated. Check each source for errors.'))},
+  refresh:async()=>{
+    real = dashboard = await api('refresh',{})
+    render()
+    toast(t('已刷新，请查看各来源状态。','Updated. Check each source for errors.'))
+  },
+  'add-card':()=>modal(t('登记重置卡','Add reset card'),targets()+
+    field('title',t('预告名称','Event name'),'text','','required maxlength="96"')+
+    when('at',t('重置或过期时间','Reset or expiry'),null,'required'),
+    t('登记重置卡','Add reset card'),async values=>{await api('reset-cards',values);await saved()}),
+  'copy-task':async id=>{
+    const [i,j] = id.split('-')
+    const a = dashboard.alerts[i]
+    const name = dashboard.pools.find(p=>p.id===a.provider)?.name
+    await copy(`${demo?'[DEMO SANDBOX] ':''}${name} · ${a.plan[j].title} · ${t('请在重置前完成并汇报结果','Complete before reset and report results')} (${stamp(a.at,true)} CST)`)
+  },
+  'copy-digest':async()=>copy(dialog.open?$('#form pre').textContent:await digestText()),
   delete:async id=>{
     if (!confirm(t('删除这张重置卡？','Delete this reset card?'))) return
     await api('reset-cards/'+id,undefined,'DELETE')
     await reload()
-    radar()
   },
   send:async()=>{
     if (!confirm(t('确认向已配置的真实飞书通道发送今天的晚报？','Send to the configured live Lark channel?'))) return
@@ -332,16 +772,118 @@ const actions = {
     toast(({sent:t('已发送','Sent'),duplicate:t('今日已发送，未重复推送。','Already sent today.'),failed:t('发送失败','Delivery failed')+' · '+result.error})[result.status])
   }
 }
+const restricted = new Set(['calibrate','edit','add','manage','report','refresh','add-card','delete','send'])
+async function runAction(action,id) {
+  if (!dashboard) return
+  if (demo && restricted.has(action)) return toast(sandboxNotice())
+  try { await actions[action](id) }
+  catch (error) { failure(error) }
+}
 document.addEventListener('click',async event=>{
   const button = event.target.closest('[data-action]')
   if (!button) return
   button.disabled=true
-  try {await actions[button.dataset.action](button.dataset.id)}
-  catch(error) {failure(error)}
+  try {await runAction(button.dataset.action,button.dataset.id)}
   finally {button.disabled=false}
 })
+
+
+function command() {
+  const entries = [
+    ['home',t('监控台','Dashboard'),'grid'],['radar',t('重置雷达','Reset radar'),'radar'],
+    ['recommend',t('调度推荐','Dispatch advisor'),'route'],['digest',t('飞书晚报预览','Digest preview'),'mail'],
+    ['refresh',t('刷新额度','Refresh pools'),'refresh'],['demo',demo?t('退出演练','Exit demo'):t('进入演练沙盒','Enter demo sandbox'),'rocket'],
+    ['theme',t('切换深浅主题','Switch theme'),'moon'],['lang',t('切换语言 · English','Language · 中文'),'globe'],
+    ['copy-digest',t('复制飞书日报','Copy Lark digest'),'copy'],
+    ...dashboard.pools.map(p=>['calibrate',t('校准','Calibrate')+' · '+p.name,'target',p.id])
+  ]
+  palette.innerHTML = `<div class="finder">${icon('search')}
+    <input role="combobox" aria-controls="commands" aria-expanded="true" autocomplete="off"
+      placeholder="${t('搜索指令、工具或视图…','Search commands, tools or views…')}"><kbd>ESC</kbd></div>
+    <div id="commands" role="listbox"></div>
+    <div class="guide"><span>↑ ↓ ${t('选择','Navigate')}</span><span>↵ ${t('执行','Run')}</span><b>COMMAND PALETTE</b></div>`
+  const input = $('#palette input'), list = $('#commands')
+  let matches, index
+  function choose(i) {
+    if (!matches.length) return
+    index = (i+matches.length)%matches.length
+    Array.from(list.children).forEach((el,j)=>el.setAttribute('aria-selected',String(index===j)))
+    input.setAttribute('aria-activedescendant','cmd-'+index)
+    list.children[index].scrollIntoView({block:'nearest'})
+  }
+  function execute(i) {
+    if (!matches[i]) return
+    const [action,,,id] = matches[i]
+    palette.close()
+    if (dialog.open) dialog.close()
+    runAction(action,id)
+  }
+  input.oninput = ()=>{
+    const terms = input.value.trim().toLowerCase().split(/\s+/)
+    matches = entries.filter(([action,label])=>terms.every(word=>(label+' '+action).toLowerCase().includes(word)))
+    list.innerHTML = matches.map(([,label,symbol],i)=>`<button role="option" id="cmd-${i}" data-index="${i}" tabindex="-1">
+      ${icon(symbol)}${esc(label)}${icon('return')}</button>`).join('')||`<p class="empty">${t('未找到指令','No commands found')}</p>`
+    choose(0)
+  }
+  list.onclick = event=>{
+    const node = event.target.closest('[data-index]')
+    if (node) execute(+node.dataset.index)
+  }
+  input.onkeydown = e=>{
+    if (e.isComposing || !['ArrowUp','ArrowDown','Enter'].includes(e.key)) return
+    e.preventDefault()
+    if (e.key==='Enter') execute(index)
+    else choose(index+(e.key==='ArrowUp'?-1:1))
+  }
+  palette.showModal()
+  input.oninput()
+  input.focus()
+}
+document.addEventListener('keydown',e=>{
+  if (dashboard && (e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
+    e.preventDefault()
+    if (palette.open) palette.close()
+    else command()
+  }
+})
+for (const el of [dialog,palette]) el.addEventListener('click',e=>{
+  if (e.target===el) {
+    const box = el.getBoundingClientRect()
+    if (e.clientX<box.left || e.clientX>box.right || e.clientY<box.top || e.clientY>box.bottom) el.close()
+  }
+})
+
+// 静止偏好、页面不可见时不保持动画循环。
+function stardust() {
+  const canvas = $('#stars'), ctx = canvas.getContext('2d')
+  const stars = Array.from({length:165},()=>[Math.random(),Math.random(),Math.random()+.3,Math.random()*6])
+  let frame, last = 0
+  function paint(time) {
+    if (time-last>=16 || !time) {
+      ctx.clearRect(0,0,canvas.width,canvas.height)
+      ctx.fillStyle = '#a9ddff'
+      for (const [u,v,r,phase] of stars) {
+        ctx.globalAlpha = .45+.32*Math.sin(time*.0008+phase)
+        ctx.fillRect(u*canvas.width,(v*canvas.height+time*.001*r)%canvas.height,r,r)
+      }
+      last = time
+    }
+    if (!motion.matches && !document.hidden) frame = requestAnimationFrame(paint)
+  }
+  function reset() {
+    cancelAnimationFrame(frame)
+    canvas.width = innerWidth
+    canvas.height = innerHeight
+    paint(0)
+  }
+  motion.addEventListener('change',reset)
+  document.addEventListener('visibilitychange',reset)
+  window.addEventListener('resize',reset)
+  reset()
+}
+stardust()
 setInterval(()=>{
-  for (const node of document.querySelectorAll('[data-date]')) node.textContent=duration((Date.parse(node.dataset.date)-Date.now())/1000)
-},10000)
-setInterval(()=>{if (!dialog.open && !document.hidden && document.activeElement!==$('#query')) reload().catch(failure)},60000)
+  if (!demo && !inFlight && !dialog.open && !palette.open && !document.hidden && document.activeElement!==$('#query'))
+    reload().catch(failure)
+},60000)
 reload().catch(failure)

@@ -13,7 +13,9 @@ $env:PYTHONPATH = "src"
 python -B -m quotapilot serve
 ```
 
-Open [the local dashboard](http://127.0.0.1:8765). Select **EN** at the top right. Try **Calibrate** on a card, or import `62% remaining, resets in 2h 30m`. A hatched bar means the percentage is unknown. The solid bar shows remaining capacity, the pale bar shows consumption, and the marker tracks elapsed time.
+Open [the local dashboard](http://127.0.0.1:8765). Select **EN** at the top right. Choose **Demo** for a guided look at a time-sensitive reset, usage history and the radar. The sandbox runs in browser memory and pauses this page's API requests. Exit it before editing real pools. Independent server collectors keep their own schedule. Only language and theme preferences persist in the browser.
+
+Try **Calibrate** on a card, or import `62% remaining, resets in 2h 30m`. Each orbit shows how many readings are current in its ledger. On each card the outer arc shows remaining capacity and the inner marker tracks elapsed time. An uncapped balance shows the amount alone. Select a pool in **Remaining trend** and hover or use the arrow keys to read up to 24 observations. Open **Ctrl+K** or **⌘K** to find a tool, switch views or copy the digest.
 
 On macOS or Linux use `PYTHONPATH=src python3 -B -m quotapilot serve`. To install into an existing Python environment, run `python -m pip install --no-index --no-build-isolation .` and use `quotapilot`. The included PEP 517 backend builds a pure-Python wheel offline.
 

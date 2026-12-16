@@ -67,13 +67,27 @@ class Codex(Collector, kind="codex_app_server"):
         if not limits and limit_id == "codex":
             limits = result["rateLimits"]
         pools = {}
-        for field, key, minutes in (("primary", "5h", 300), ("secondary", "weekly", 10080)):
+        inferred = {}
+        for field, minutes in (("primary", 300), ("secondary", 10080)):
             value = limits.get(field)
-            if value:
-                duration = value.get("windowDurationMins") or minutes
-                pools[key] = {"used_pct": value["usedPercent"], "reset_at": value.get("resetsAt"),
-                              "window_hours": duration / 60}
-        return pools
+            if not isinstance(value, dict) or value.get("usedPercent") is None:
+                continue
+            duration = value.get("windowDurationMins")
+            aliases = pools
+            if duration is None:
+                duration = minutes
+                aliases = inferred
+            if type(duration) not in (int, float) or not 0 < duration <= 876000 * 60:
+                continue
+            row = {"used_pct": value["usedPercent"], "reset_at": value.get("resetsAt"),
+                   "window_hours": duration / 60}
+            pools[field] = row
+            # 中间时长没有可靠的业务别名，仍可按原桶名订阅。
+            if duration <= 600:
+                aliases.setdefault("5h", row)
+            elif duration >= 1440:
+                aliases.setdefault("weekly", row)
+        return {**inferred, **pools}
 
 
 def window(data, hours):

@@ -20,6 +20,10 @@ A source owns its connection settings. A provider maps one source pool to one le
 
 Commands accept an executable path or an argument list. Credentials are resolved from environment variables at call time. Errors expose a category only. No provider database or stored OAuth token is read. Use a different local configuration directory for test fixtures.
 
+Codex 的 `primary`、`secondary` 是原始桶名。时长不超过 600 分钟映射到 `5h`，至少 1440 分钟映射到 `weekly`。两者之间的窗口仅提供原始桶名。缺时长时，按原桶顺序回退到 5 小时和 168 小时，明确时长优先。空桶不生成读数。例如只有 10080 分钟的 `primary` 时，示例中的 `codex-week` 能取得周池，`codex` 短窗保持待机。可在「管理」停用不适用的池。公开预告按 `radar.provider` 绑定到工具 ID，使用周池作为冲刺目标时可指定 `codex-week`。
+
+HTTP 客户端默认协商 gzip，允许调用方显式指定其他编码偏好。传输正文和解压后的正文分别限制为 2,000,000 字节，损坏及截断的 gzip 会被拒绝。
+
 ### 本地文件示例 / Local inputs
 
 ```json
@@ -73,6 +77,8 @@ Health is evaluated at read time. Unknown values are returned as JSON null. The 
 
 [AIHOT 接口说明](https://aihot.news/agent?tab=api)列出了公开重置接口和请求频率。雷达读取 `/api/v1/codex-resets`，至少间隔 600 秒，以 ETag 复验。304 复用上次事件。失败或缓存过期时，旧预告不参与冲刺决策，个人卡仍可用。支持嵌套事件数组和 `scheduledAt`、`effective_at`、`resetsAt`、`expiresAt` 等时间字段。公开预告需自行核实适用资格。`backlog` 按 `providers`、`kinds`、`privacy` 和 `done` 过滤，按 `priority` 从高到低排列。
 
+AIHOT 第 1 版结构只从 `events` 提取将来事件。优先取 `schedule`，其次取 `estimate`。对时间范围先看 `from`，窗口已开始则看尚未到达的 `through`。动态发布时间和监控时间不触发冲刺。仪表盘的 `radar` 还提供监控摘要 `monitor`、脱敏故障摘要 `outage`、最近 6 条以内的重置记录 `recent` 和最近 4 条以内的动态 `signals`。动态正文最多 240 字符，外链只保留无内嵌凭据的 HTTPS 地址，移除查询串和片段。
+
 - `lark_cli` 通过 `im +messages-send --as bot --user-id <recipient> --idempotency-key <key> --text -` 发送。正文经 UTF-8 stdin 传递。退出码为 0 且响应 `ok` 严格为真才记成功。
 - `webhook` 从 `url_env` 取地址，配置 `secret_env` 时生成时间戳和 HMAC-SHA256 签名。未启用签名的机器人应移除 `secret_env`。响应 `code` 或 `StatusCode` 为整数 0 才记成功。
 - 晚报和紧急提醒共用 `events.jsonl`，并发发送在同一目录下串行去重。只有成功记录拦截后续同键投递。外部服务已收到但本机尚未落盘时，Webhook 无法保证严格的恰好一次语义。
@@ -80,6 +86,8 @@ Health is evaluated at read time. Unknown values are returned as JSON null. The 
 ## REST
 
 所有写入使用同源 `application/json` 对象，最大 64 KiB。无参数 POST 传 `{}`。DELETE 不需要请求体。配置中的连接参数不经 REST 暴露。
+
+`GET /api/dashboard` 的 `history` 按启用的工具 ID 分组，每组按时间升序返回最多 24 个点。点包含 `at`、`remaining_pct` 和 `remaining`，金额用十进制字符串表示，未知值为 `null`。只读快照文件末尾最多 2,000,000 字节，跳过损坏行、半行、失败观测及已改用其他币种或来源池的记录。无有效数据时返回空对象。曲线表示历史读数，调度仍使用当前体检结果。
 
 | 方法和路径 | 用途 |
 | --- | --- |
