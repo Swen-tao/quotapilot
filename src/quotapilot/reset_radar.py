@@ -186,8 +186,8 @@ def parse_resets(payload, provider="codex", now=None):
     return parse_radar(payload, provider, now)["events"]
 
 
-def _refresh_one(spec, cache, now, default_timeout=6):
-    if cache.get("checked_at") and (now - instant(cache["checked_at"])).total_seconds() < 600:
+def _refresh_one(spec, cache, now, default_timeout=6, min_interval=600):
+    if cache.get("checked_at") and (now - instant(cache["checked_at"])).total_seconds() < min_interval:
         return cache
     headers = {"User-Agent": "QuotaPilot/0.1"}
     if cache.get("etag"):
@@ -279,10 +279,11 @@ def _aggregate_feeds(specs, caches, now):
     return result
 
 
-def refresh_radar(config, cache, now):
+def refresh_radar(config, cache, now, min_interval=None):
+    cooldown = int(config.get("min_interval_sec", 600)) if min_interval is None else max(0, int(min_interval))
     feeds = config.get("feeds")
     if not isinstance(feeds, list):
-        return _refresh_one(config, cache, now)
+        return _refresh_one(config, cache, now, min_interval=cooldown)
     specs = []
     for idx, row in enumerate(feeds):
         if isinstance(row, dict) and row.get("enabled", True) and row.get("url"):
@@ -293,8 +294,10 @@ def refresh_radar(config, cache, now):
     prev_caches = cache.get("feed_caches") if isinstance(cache.get("feed_caches"), dict) else {}
     timeout = float(config.get("timeout", 6))
     with ThreadPoolExecutor(max_workers=min(4, len(specs))) as pool:
-        futures = {spec["id"]: pool.submit(_refresh_one, spec, prev_caches.get(spec["id"], {}), now, timeout)
-                   for spec in specs}
+        futures = {
+            spec["id"]: pool.submit(_refresh_one, spec, prev_caches.get(spec["id"], {}), now, timeout, cooldown)
+            for spec in specs
+        }
         next_caches = {fid: fut.result() for fid, fut in futures.items()}
     return _aggregate_feeds(specs, next_caches, now)
 

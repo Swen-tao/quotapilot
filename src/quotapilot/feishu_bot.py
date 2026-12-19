@@ -172,6 +172,147 @@ def build_recommend_card(dashboard: dict[str, Any], result: dict[str, Any], *,
     }
 
 
+def extract_radar_notices(dashboard: dict[str, Any]) -> list[dict[str, Any]]:
+    """提取四路重置雷达中的全部可通知事件（含官方重置预告与已确认重置）。"""
+    radar = dashboard.get("radar") or {}
+    notices: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for ev in radar.get("events", []):
+        if not isinstance(ev, dict) or not ev.get("id"):
+            continue
+        key = f"upcoming:{ev['id']}"
+        if key in seen:
+            continue
+        seen.add(key)
+        notices.append({
+            "key": key,
+            "kind": "upcoming",
+            "provider": str(ev.get("provider") or "unknown"),
+            "feed": str(ev.get("feed") or ev.get("provider") or "AIHOT"),
+            "title": str(ev.get("title") or "官方重置预告"),
+            "at": str(ev.get("at") or ""),
+            "scope": "",
+            "url": str(ev.get("url") or ""),
+        })
+    for row in radar.get("recent", []):
+        if not isinstance(row, dict):
+            continue
+        provider = str(row.get("provider") or "unknown")
+        feed = str(row.get("feed") or provider or "AIHOT")
+        raw_id = str(row.get("id") or "").strip()
+        when = str(row.get("occurred_on") or (row.get("updated_at") or "")[:16])
+        title = str(row.get("title") or row.get("label") or "官方已确认重置")
+        ident = raw_id or f"{when}:{title}"
+        key = f"confirmed:{provider}:{ident}"
+        if key in seen:
+            continue
+        seen.add(key)
+        notices.append({
+            "key": key,
+            "kind": "confirmed",
+            "provider": provider,
+            "feed": feed,
+            "title": title,
+            "at": when,
+            "scope": str(row.get("scope") or ""),
+            "url": str(row.get("url") or ""),
+        })
+    return notices
+
+
+def diff_radar_notices(
+    dashboard: dict[str, Any],
+    seen_state: dict[str, Any] | None,
+) -> tuple[list[dict[str, Any]], dict[str, Any], bool]:
+    """对比已读基线并返回 (新增事件列表, 最新持久状态, 是否为首次基线初始化)。"""
+    items = extract_radar_notices(dashboard)
+    keys = [item["key"] for item in items]
+    if not seen_state or not seen_state.get("initialized"):
+        return [], {"initialized": True, "seen": keys[-400:], "updated_at": dashboard.get("now")}, True
+    prev_list = [str(k) for k in (seen_state.get("seen") or []) if k]
+    prev_set = set(prev_list)
+    new_items = [item for item in items if item["key"] not in prev_set]
+    merged = prev_list + [item["key"] for item in new_items]
+    return new_items, {"initialized": True, "seen": merged[-400:], "updated_at": dashboard.get("now")}, False
+
+
+def build_reset_alert_card(notices: list[dict[str, Any]], *, test_mode: bool = False) -> dict[str, Any]:
+    """构建飞书主动推送的重置雷达快报卡片（支持单家/多家合并、预告与已重置分区）。"""
+    feeds_ordered: list[str] = []
+    for item in notices:
+        f = item.get("feed") or item.get("provider") or "AIHOT"
+        if f not in feeds_ordered:
+            feeds_ordered.append(f)
+    prefix = "🧪 [演练] " if test_mode else "🚨 "
+    if len(feeds_ordered) == 1:
+        title = f"{prefix}额度重置快报 · {feeds_ordered[0]}"
+    elif feeds_ordered:
+        title = f"{prefix}多平台额度重置快报（{' / '.join(feeds_ordered[:4])}）"
+    else:
+        title = f"{prefix}额度重置雷达快报"
+
+    upcoming_items = [n for n in notices if n.get("kind") == "upcoming"]
+    confirmed_items = [n for n in notices if n.get("kind") != "upcoming"]
+    lines: list[str] = []
+    if test_mode:
+        lines.append("*以下为基于当前雷达数据的主动推送演练预览。*\n")
+    if upcoming_items:
+        lines.append("🟠 **官方重置预告（建议提前用完旧额度）**")
+        for n in upcoming_items:
+            when = (n.get("at") or "")[:16].replace("T", " ")
+            when_str = f" · `{when}`" if when else ""
+            link = f" · [查看详情]({n['url']})" if n.get("url") else ""
+            lines.append(f"• **[{n['feed']}]** {n['title']}{when_str}{link}")
+        if confirmed_items:
+            lines.append("")
+    if confirmed_items:
+        lines.append("🟢 **已确认额度重置（新额度已回血）**")
+        for n in confirmed_items:
+            when = (n.get("at") or "")[:16].replace("T", " ")
+            when_str = f" · `{when}`" if when else ""
+            scope_str = f"\n  ↳ 范围：{n['scope']}" if n.get("scope") else ""
+            link = f" · [查看详情]({n['url']})" if n.get("url") else ""
+            lines.append(f"• **[{n['feed']}]** {n['title']}{when_str}{link}{scope_str}")
+    if not lines:
+        lines.append("当前四路重置雷达暂无新事件。")
+
+    template = "orange" if upcoming_items else "green"
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "title": {"tag": "plain_text", "content": title},
+            "template": template,
+        },
+        "elements": [
+            {"tag": "markdown", "content": "\n".join(lines)},
+            {"tag": "hr"},
+            {
+                "tag": "action",
+                "actions": [
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": "🔄 立即刷新额度"},
+                        "type": "primary",
+                        "value": {"cmd": "refresh_now"},
+                    },
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": "📡 查看四路雷达"},
+                        "type": "default",
+                        "value": {"cmd": "show_radar"},
+                    },
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": "🧭 PAIOS 调度推荐"},
+                        "type": "default",
+                        "value": {"cmd": "recommend_default"},
+                    },
+                ],
+            },
+        ],
+    }
+
+
 def _match_provider(dashboard: dict[str, Any], token: str) -> str | None:
     needle = token.strip().lower()
     if not needle:
@@ -194,6 +335,7 @@ HELP_TEXT = (
     "• `推荐 [私密|公开] [现金]`：调用 PAIOS 问路推荐最优工具\n"
     "• `记账 <工具名> <余量描述>`：一句话校准（例：`记账 OpenAI 剩78美元 2026-12-31到期`）\n"
     "• `重置卡 <工具名> <名称> <YYYY-MM-DD HH:MM>`：登记一张个人重置卡\n"
+    "• `测试重置通知`：立即演练一张四路重置雷达快报卡片\n"
     "• `帮助`：查看本指令表"
 )
 
@@ -215,6 +357,16 @@ def handle_command(service: Any, text: str, sender_open_id: str, allowed_open_id
     if low in ("雷达", "重置", "重置雷达", "radar"):
         dash = service.dashboard()
         return {"ok": True, "kind": "card", "card": build_radar_card(dash)}
+    if low in ("测试重置通知", "测试雷达通知", "test-radar", "test_radar"):
+        dash = service.dashboard()
+        notices = extract_radar_notices(dash)[:3]
+        if not notices:
+            notices = [{
+                "key": "demo:codex", "kind": "confirmed", "provider": "codex",
+                "feed": "Codex", "title": "演示：Codex 额度重置已完成", "at": dash.get("now", "")[:16],
+                "scope": "所有订阅用户", "url": "",
+            }]
+        return {"ok": True, "kind": "card", "card": build_reset_alert_card(notices, test_mode=True)}
     if low.startswith(("推荐", "调度", "recommend")):
         privacy = "private" if any(w in clean for w in ("私密", "隐私", "private")) else "public"
         cash = any(w in clean for w in ("现金", "付费", "cash"))

@@ -231,7 +231,7 @@ class Service:
             self._persist(state, {provider: row}, now)
             return row
 
-    def refresh(self, radar_only=False):
+    def refresh(self, radar_only=False, radar_min_interval=None):
         with locked(self.data, "refresh"):
             now = self.clock()
             before = self._read()
@@ -240,7 +240,7 @@ class Service:
             radar = self.config.get("radar", {})
             cache = before.get("radar", {})
             if self.external and radar.get("enabled"):
-                cache = refresh_radar(radar, cache, now)
+                cache = refresh_radar(radar, cache, now, min_interval=radar_min_interval)
             with locked(self.data):
                 state = self._read()
                 current = self._providers(state)

@@ -7,7 +7,7 @@ const palette = $('#palette')
 let lang = localStorage.lang === 'en' ? 'en' : 'zh'
 root.dataset.theme = localStorage.theme === 'light' ? 'light' : 'dark'
 let dashboard, real, demo = false, view = 'home', filter = 'all', radarFeed = 'all', search = '', selected = '', timer
-let inFlight = 0, clockTimer
+let inFlight = 0, clockTimer, standbyOpen = false
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const t = (zh, en) => lang === 'zh' ? zh : en
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
@@ -70,8 +70,12 @@ function tick() {
   const clock = $('#clock')
   if (clock) {
     const now = bjTime(Date.now())
-    const date = now.slice(0,10).replaceAll('-','.')
-    clock.innerHTML = `<small>${date} · </small><b>${now.slice(11,19)}</b><small> CST</small>`
+    if (clock.classList.contains('clock-sub')) {
+      clock.textContent = `${now.slice(5,10).replace('-','/')} ${now.slice(11,19)} CST`
+    } else {
+      const date = now.slice(0,10).replaceAll('-','.')
+      clock.innerHTML = `<small>${date} · </small><b>${now.slice(11,19)}</b><small> CST</small>`
+    }
     clock.dateTime = now.slice(0,19)+'+08:00'
   }
   for (const node of document.querySelectorAll('[data-date]')) node.textContent = duration(secondsLeft(node.dataset.date))
@@ -95,6 +99,47 @@ function ticks(center, radius, count, interval, angle=360, start=0) {
   }).join('')
 }
 
+function vendorFamily(text) {
+  const s = String(text || '').toLowerCase()
+  if (s.includes('codex') || s.includes('openai')) return 'codex'
+  if (s.includes('antigravity') || s.includes('gemini') || s.includes('google')) return 'antigravity'
+  if (s.includes('grok')) return 'grok'
+  if (s.includes('claude') || s.includes('anthropic')) return 'claude'
+  if (s.includes('deepseek')) return 'deepseek'
+  return s
+}
+
+function upcomingRadarEvents() {
+  const list = []
+  const seen = new Set()
+  for (const ev of (dashboard.radar?.events || [])) {
+    if (!ev?.at || secondsLeft(ev.at) <= 0) continue
+    const key = ev.id || `${ev.provider}:${ev.at}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push({...ev, source: ev.source || 'aihot'})
+  }
+  for (const al of (dashboard.alerts || [])) {
+    if (!al?.at || secondsLeft(al.at) <= 0 || al.source === 'window') continue
+    const key = al.id || `${al.provider}:${al.at}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push(al)
+  }
+  return list.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+}
+
+function radarEventsForPool(p) {
+  if (!p || p.kind === 'local_guardrail') return []
+  const fam = vendorFamily(p.id + ' ' + p.name)
+  return upcomingRadarEvents().filter(ev => {
+    if (ev.provider === p.id) return true
+    if (p.kind !== 'subscription') return false
+    const evFam = vendorFamily(ev.provider || ev.feed || ev.title)
+    return evFam && evFam === fam
+  })
+}
+
 // 三条轨道分别编码各账本的有效读数覆盖率，余额、轮次和订阅比例互不相加。
 function core(books) {
   const rings = books.map((book,i)=>{
@@ -110,6 +155,16 @@ function core(books) {
       <circle cx="150" cy="150" r="${r-5}" stroke-dasharray="1 4" opacity=".45"/>
     </g>`
   }).join('')
+  const nextAlert = (dashboard.alerts || [])[0] || upcomingRadarEvents()[0]
+  const centerBody = nextAlert
+    ? `${pill(dashboard.status)}
+      <span class="core-label">${t('⚡ 距官方重置','⚡ NEXT RESET')}</span>
+      <div class="core-countdown">${countdown(nextAlert.at)}</div>
+      <span class="core-event" title="${esc(nextAlert.title)}">${esc(nextAlert.feed || poolName(nextAlert.provider))}</span>
+      <time id="clock" class="clock-sub"></time>`
+    : `${pill(dashboard.status)}
+      <span class="core-label">${t('北京时间 · CST','BEIJING TIME')}</span>
+      <time id="clock"></time>`
   return `<section class="core panel" aria-label="${t('三本账有效读数占比','Current readings per ledger')}">
     ${crosshairs}<div class="reticle">
     <svg class="orbits" viewBox="0 0 300 300" aria-hidden="true" fill="none" stroke="currentColor">
@@ -120,9 +175,7 @@ function core(books) {
       ${rings}
       <path class="orbital-spin" d="M31 79A138 138 0 0 1 103 20M269 221a138 138 0 0 1-72 59" stroke-width="2.5" opacity=".75"/>
     </svg>
-    <div class="core-center">${pill(dashboard.status)}
-      <time id="clock"></time>
-    </div></div>
+    <div class="core-center">${centerBody}</div></div>
     <div class="rail">${ledgers().map((name,i)=>`<span class="${accents[i]}">${dot}${name}</span>`).join('')}</div>
   </section>`
 }
@@ -292,17 +345,21 @@ function pace(p) {
 }
 function card(p,i) {
   const price = p.off_peak, expired = p.expires_at && p.expires_at===p.deadline
-  const reset = p.deadline ? `<small>${expired?t('距离到期','Expires in'):t('距离重置','Resets in')}</small>${countdown(p.deadline)}` :
+  const rEvents = radarEventsForPool(p)
+  const rBanner = rEvents.length ? `<button type="button" class="radar-alert-strip" data-action="radar" title="${esc(rEvents[0].title)}">
+    ${icon('radio')}<span class="radar-alert-title">${t('即将重置','Reset soon')} · ${esc(rEvents[0].title)}</span>${countdown(rEvents[0].at)}</button>` : ''
+  const reset = p.deadline ? `<small>${expired?t('距离到期','Expires in'):(rEvents.length?t('常规周期重置','Regular cycle'):t('距离重置','Resets in'))}</small>${countdown(p.deadline)}` :
     `<small>${p.status==='stale_unknown'?t('等待有效读数','Awaiting signal'):t('重置时间未知','Reset unknown')}</small>`
   const priceTag = price ? `<div class="discount ${price.active?'offpeak':''}">
     <b>${price.active?icon('bolt')+'50% OFF-PEAK':t('常规时段','Standard')}</b> ${countdown(price.next_at)}</div>`:''
   const creditTag = p.reset_credits ? `<div class="credit-pill">${icon('bolt')}${t('重置卡','Reset pass')} ×${esc(p.reset_credits)}</div>` : ''
   const guardNote = p.kind === 'local_guardrail' ? `<small class="guard-note">${t('夜间自动派单熔断上限 · 防超额护栏','Overnight auto-dispatch safety cap')}</small>` : ''
-  return `<article class="card panel ${p.status}" data-pool="${esc(p.id)}">
+  return `<article class="card panel ${p.status}${rEvents.length?' has-radar':''}" data-pool="${esc(p.id)}">
     ${crosshairs}<div class="card-head">${avatar(p)}<div class="card-name">
       <h3 title="${esc(p.name)}">${esc(p.name)}</h3>
       <div class="caption">${kinds()[p.kind]}${p.window_hours?' · '+esc(p.window_hours)+'h':''}</div></div>
       ${pill(p.status)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
+    ${rBanner}
     <div class="readout">${gauge(p,i)}
       <div class="facts">${priceTag}${creditTag}${reset}
         <p>${pace(p)}</p>
@@ -315,12 +372,117 @@ function card(p,i) {
       ${btn('calibrate',t('校准','Calibrate'),'target','link',p.id)}</div>
   </article>`
 }
+
+function guardStrip(p) {
+  const pct = p.remaining_pct != null ? clamp(p.remaining_pct) : 0
+  return `<article class="guard-strip panel ${p.status}" data-pool="${esc(p.id)}">
+    ${avatar(p)}
+    <div class="guard-main">
+      <div class="guard-top">
+        <strong title="${esc(p.name)}">${esc(p.name)}</strong>
+        <span class="guard-val">${num(p.remaining)} / ${num(p.limit)} ${unit(p.unit)}</span>
+      </div>
+      <div class="meter-track"><i class="meter-fill" style="width:${pct}%"></i></div>
+      <div class="guard-meta">
+        <span>${t('夜间自动派单熔断上限','Overnight safety cap')}</span>
+        ${p.deadline ? `<span>${t('重置','Reset')} ${countdown(p.deadline)}</span>` : ''}
+      </div>
+    </div>
+    <div class="guard-ops">${btn('calibrate',t('校准','Calibrate'),'target','link',p.id)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
+  </article>`
+}
+
+function standbyRow(p) {
+  return `<article class="standby-row panel stale_unknown" data-pool="${esc(p.id)}">
+    ${avatar(p)}
+    <div class="standby-info">
+      <strong title="${esc(p.name)}">${esc(p.name)}</strong>
+      <small>${kinds()[p.kind]} · ${p.error && p.error!=='unobserved' ? esc(p.error) : t('暂无读数，点击右侧快速校准','No reading yet')}</small>
+    </div>
+    <div class="standby-ops">${btn('calibrate',t('立即校准','Calibrate'),'target','secondary',p.id)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
+  </article>`
+}
+
+function glanceBar(data) {
+  const items = data.filter(p => p.status !== 'stale_unknown' && p.kind !== 'local_guardrail')
+  if (!items.length) return ''
+  const ordered = [
+    ...items.filter(p => p.kind === 'subscription'),
+    ...items.filter(p => p.kind !== 'subscription'),
+  ]
+  const chips = ordered.map(p => {
+    const hasRadar = radarEventsForPool(p).length > 0
+    const isPct = p.remaining_pct != null
+    const pct = isPct ? clamp(p.remaining_pct) : (Number(p.remaining) > 0 ? 100 : 8)
+    const val = isPct
+      ? `${num(Math.round(pct * 10) / 10)}%`
+      : (p.unit === 'CNY' ? `¥${esc(p.remaining)}` : p.unit === 'USD' ? `$${esc(p.remaining)}` : `${esc(p.remaining)} ${unit(p.unit)}`)
+    return `<button type="button" class="glance-item ${p.status}${hasRadar?' has-radar':''}" data-action="focus-pool" data-id="${esc(p.id)}" title="${esc(p.name)}">
+      <div class="glance-top">
+        <span class="glance-head">${avatar(p)}<span class="glance-name">${esc(p.name)}</span>${hasRadar?`<span class="glance-bolt" title="${t('官方即将重置','Upcoming official reset')}">${icon('bolt')}</span>`:''}</span>
+        <strong class="glance-val">${val}</strong>
+      </div>
+      <div class="meter-track"><i class="meter-fill" style="width:${pct}%"></i></div>
+    </button>`
+  }).join('')
+  return `<section class="glance-bar panel" aria-label="${t('主力 AI 剩余额度速览','Active AI quota at a glance')}">
+    <div class="glance-title">${icon('pulse')}<span>${t('一眼速览 · 各家 AI 剩余额度','AT A GLANCE · ACTIVE AI QUOTA')}</span>
+      <small>${t('点击任意平台直达卡片','Click any item to jump to card')}</small></div>
+    <div class="glance-grid">${chips}</div>
+  </section>`
+}
+
 function renderPools() {
   const data = dashboard.pools
   $('#filters').innerHTML = Object.entries({all:t('全部','All'),...kinds()}).map(([key,name]) =>
     `<button data-action="filter" data-id="${key}" class="${filter===key?'active':''}">${name}<span>${data.filter(p=>key==='all'||p.kind===key).length}</span></button>`).join('')
   const pools = data.filter(p=>(filter==='all'||p.kind===filter) && p.name.toLowerCase().includes(search.toLowerCase()))
-  $('#pools').innerHTML = pools.map(card).join('') || `<div class="empty">${t('没有符合条件的额度池','No matching pools')}</div>`
+  const container = $('#pools')
+  if (!pools.length) {
+    container.innerHTML = `<div class="empty">${t('没有符合条件的额度池','No matching pools')}</div>`
+    return
+  }
+  const activeSubs = pools.filter(p => p.kind === 'subscription' && p.status !== 'stale_unknown')
+    .sort((a, b) => vendorFamily(a.id).localeCompare(vendorFamily(b.id)) || (a.window_hours || 999) - (b.window_hours || 999))
+  const activeFunds = pools.filter(p => (p.kind === 'api_cash' || p.kind === 'expiring_grant') && p.status !== 'stale_unknown')
+  const activeGuards = pools.filter(p => p.kind === 'local_guardrail' && p.status !== 'stale_unknown')
+  const standby = pools.filter(p => p.status === 'stale_unknown')
+
+  const parts = []
+  if (filter === 'all' && !search) {
+    parts.push(glanceBar(data))
+  }
+  if (activeSubs.length) {
+    parts.push(`<div class="lane">
+      <div class="lane-head"><h2>${icon('stack')}${t('核心 AI 订阅额度','Core AI Subscriptions')}</h2><span class="lane-count">${activeSubs.length}</span></div>
+      <div class="grid grid-2">${activeSubs.map((p, i) => card(p, i)).join('')}</div>
+    </div>`)
+  }
+  if (activeFunds.length) {
+    parts.push(`<div class="lane">
+      <div class="lane-head"><h2>${icon('wallet')}${t('API 现金与赠额','API Balances & Grants')}</h2><span class="lane-count">${activeFunds.length}</span></div>
+      <div class="grid grid-2">${activeFunds.map((p, i) => card(p, 100 + i)).join('')}</div>
+    </div>`)
+  }
+  if (activeGuards.length) {
+    parts.push(`<div class="lane">
+      <div class="lane-head"><h2>${icon('shield')}${t('本地自动轮次安全阀','Local Auto-Dispatch Guardrails')}</h2><span class="lane-count">${activeGuards.length}</span></div>
+      <div class="guard-grid">${activeGuards.map(guardStrip).join('')}</div>
+    </div>`)
+  }
+  if (standby.length) {
+    const forceOpen = standbyOpen || (filter !== 'all' && !activeSubs.length && !activeFunds.length && !activeGuards.length) || Boolean(search)
+    const namesPreview = standby.map(p => esc(p.name)).join(' · ')
+    parts.push(`<div class="lane standby-lane">
+      <button type="button" class="standby-toggle panel" data-action="toggle-standby" aria-expanded="${forceOpen}">
+        ${icon('radio')}<strong>${t('待校准项目','Unconfigured / Standby')} (${standby.length})</strong>
+        <span class="standby-preview">${namesPreview}</span>
+        <span class="standby-caret">${forceOpen ? t('收起','Collapse') : t('展开校准','Expand')} ${icon('down')}</span>
+      </button>
+      ${forceOpen ? `<div class="standby-list">${standby.map(standbyRow).join('')}</div>` : ''}
+    </div>`)
+  }
+  container.innerHTML = parts.join('')
 }
 
 function home() {
@@ -336,20 +498,22 @@ function home() {
       <div class="row toolbar"><div id="filters"></div>
         <div id="search"><label>${icon('search')}<input type="search" id="query" placeholder="${t('搜索工具','Search pools')}" value="${esc(search)}"></label>
         ${btn('manage',t('管理','Manage'),'settings','secondary')}</div></div>
-    </section><section class="grid" id="pools"></section>`
+    </section><section class="lanes" id="pools"></section>`
   $('#query').oninput = e => {search=e.target.value; renderPools()}
   chart()
   renderPools()
 }
 function banners() {
   const d = dashboard
-  const alert = d.alerts[0]
+  const radarUp = upcomingRadarEvents()
+  const alertList = radarUp.length ? radarUp : (d.alerts || [])
+  const surgeBanner = alertList.length ? `<div class="surge">${icon('bolt')}<strong>SURGE OVERDRIVE</strong>
+    <div class="surge-chips">${alertList.slice(0, 4).map(a => `<span class="surge-chip"><b>${esc(a.feed || poolName(a.provider))}</b> · ${esc(a.title)} ${countdown(a.at)}</span>`).join('')}</div>
+    ${btn('radar',t('重置雷达','Reset radar')+' ('+alertList.length+')','arrow')}</div>` : ''
   return (demo?`<div class="sandbox">${icon('rocket')}<strong>DEMO SANDBOX</strong>
     <span>· ${t('演练数据，不影响真实账本','Simulated data. Your ledgers stay untouched.')}</span>
     ${btn('demo',t('退出演练','Exit demo'),'close')}</div>`:'')+
-    (alert?`<div class="surge">${icon('bolt')}<strong>SURGE OVERDRIVE</strong>
-      <span>${esc(alert.title)}</span>${countdown(alert.at)}
-      ${btn('radar',t('冲刺清单','Surge plan')+' ('+d.alerts.length+')','arrow')}</div>`:'')+
+    surgeBanner +
     (!demo && view==='home' && d.pools.every(p=>p.status==='stale_unknown')?`<div class="welcome">
       ${icon('radio')}<span>${t('暂无有效读数。校准一个工具，或用演练数据探索驾驶舱。','Calibrate a pool or explore the cockpit with sample data.')}</span>
       ${btn('demo',t('一键体验','Try demo'),'rocket','secondary')}</div>`:'')
@@ -804,6 +968,15 @@ const actions = {
   close:()=>dialog.close(), manage, digest, recommend, calibrate, edit:editor, add:()=>editor(), command,
   home:()=>navigation('home'), radar:()=>navigation('radar'), demo:toggleDemo,
   filter:id=>{filter=id;renderPools()},
+  'toggle-standby':()=>{standbyOpen=!standbyOpen;renderPools()},
+  'focus-pool':id=>{
+    const el = document.querySelector(`[data-pool="${CSS.escape(id)}"]`)
+    if (!el) return
+    el.scrollIntoView({behavior:'smooth',block:'center'})
+    el.classList.remove('pulse-focus')
+    void el.offsetWidth
+    el.classList.add('pulse-focus')
+  },
   'radar-feed':id=>{radarFeed=id;radar()},
   theme:()=>{localStorage.theme=root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';render()},
   lang:()=>{

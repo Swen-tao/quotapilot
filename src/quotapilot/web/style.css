@@ -127,7 +127,15 @@ main {padding:18px 0 28px}
 .glow {filter:drop-shadow(0 0 4px color-mix(in srgb,currentColor 63%,transparent))}
 [data-theme=light] .glow {filter:none}
 .orbital-spin,.scan {transform-origin:center;animation:orbit 32s linear infinite}
-.core-center {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px}
+.core-center {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;padding:18px;text-align:center}
+.core-label {font:600 11px/1.2 var(--mono);letter-spacing:.08em;color:var(--soft);margin-top:2px}
+.core-countdown time {font:700 28px/1.15 var(--mono);color:var(--gold);letter-spacing:-.8px;text-shadow:0 0 18px color-mix(in srgb,var(--gold) 45%,transparent)}
+.core-event {max-width:162px;font-size:11px;color:var(--ink);opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#clock.clock-sub {font:11px/1.3 var(--mono);color:var(--muted);letter-spacing:.04em;margin-top:2px}
+.surge-chips {display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1;min-width:0;padding-left:14px;border-left:1px solid color-mix(in srgb,var(--gold) 35%,transparent)}
+.surge-chip {display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:color-mix(in srgb,var(--gold) 14%,transparent);border:1px solid color-mix(in srgb,var(--gold) 34%,transparent);color:var(--ink);font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.surge-chip b {color:var(--gold);font-weight:650}
+.surge-chip time {font:600 13px var(--mono);color:var(--gold)}
 .rail,.axis,.eyebrow {color:var(--muted);font-size:11px}
 #clock {display:grid;justify-items:center;line-height:1.25}
 #clock small {font:12px/1.5 var(--mono);letter-spacing:.06em}
@@ -179,7 +187,63 @@ main {padding:18px 0 28px}
 #search input {width:188px;padding:6px 9px 6px 32px}
 #search input,#search button {font-size:13px}
 #search button {padding:6px 11px}
+.lanes {display:grid;gap:20px}
+.lane {display:grid;gap:12px}
+.lane-head {display:flex;align-items:center;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--rule)}
+.lane-head h2 {font-size:14px;color:var(--ink);letter-spacing:.03em}
+.lane-head .icon {width:16px;height:16px;color:var(--ice)}
+.lane-count {padding:1px 8px;border-radius:999px;font:600 11px/1.5 var(--mono);color:var(--soft);background:var(--control);border:1px solid var(--line)}
 .grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.grid-2 {grid-template-columns:repeat(2,minmax(0,1fr))}
+.card.has-radar {border-color:color-mix(in srgb,var(--gold) 45%,transparent);box-shadow:0 0 22px color-mix(in srgb,var(--gold) 12%,transparent)}
+.radar-alert-strip {width:100%;margin-top:10px;padding:6px 10px;border-radius:10px;justify-content:space-between;gap:8px;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--gold) 18%,var(--surface)),color-mix(in srgb,var(--gold) 7%,var(--surface)));
+  border:1px solid color-mix(in srgb,var(--gold) 42%,transparent);color:var(--gold);font-size:12px;text-align:left}
+.radar-alert-strip:hover {border-color:var(--gold);color:var(--gold);background:color-mix(in srgb,var(--gold) 22%,var(--surface))}
+.radar-alert-strip .icon {width:14px;height:14px;flex:none}
+.radar-alert-title {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:550}
+.radar-alert-strip time {font:700 13px var(--mono);color:var(--gold);flex:none}
+.glance-bar {padding:14px 18px 16px;display:grid;gap:12px;
+  background:radial-gradient(ellipse at 12% 0%,color-mix(in srgb,var(--ice) 10%,transparent),transparent 55%),var(--panel)}
+.glance-title {display:flex;align-items:center;gap:8px;font:600 12px/1.4 var(--mono);letter-spacing:.08em;color:var(--ice)}
+.glance-title .icon {width:15px;height:15px}
+.glance-title small {margin-left:auto;font:12px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:0;color:var(--muted)}
+.glance-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.glance-item {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;width:100%;min-width:0;overflow:hidden;padding:11px 14px;border-radius:12px;background:color-mix(in srgb,var(--surface) 78%,transparent);
+  border:1px solid var(--line);text-align:left;justify-content:stretch;align-items:stretch;transition:transform .16s,border-color .16s,box-shadow .16s}
+.glance-item:hover {transform:translateY(-1px);border-color:color-mix(in srgb,var(--accent) 55%,transparent);box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 14%,transparent);color:inherit}
+.glance-item.has-radar {border-color:color-mix(in srgb,var(--gold) 45%,transparent)}
+.glance-top {display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0}
+.glance-head {display:flex;align-items:center;gap:8px;min-width:0;flex:1;overflow:hidden}
+.glance-head .avatar {width:24px;height:24px;border-radius:7px;padding:3px}
+.glance-name {font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.glance-bolt {color:var(--gold);display:inline-flex;flex:none}
+.glance-bolt .icon {width:13px;height:13px;fill:currentColor}
+.glance-val {font:700 16px/1 var(--mono);color:var(--accent);flex:none}
+.meter-track {width:100%;height:6px;border-radius:999px;background:color-mix(in srgb,var(--ink) 10%,transparent);overflow:hidden}
+.meter-fill {display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 68%,transparent),var(--accent));box-shadow:0 0 10px color-mix(in srgb,var(--accent) 55%,transparent)}
+.guard-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.guard-strip {display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:14px}
+.guard-main {flex:1;min-width:0;display:grid;gap:6px}
+.guard-top,.guard-meta {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.guard-top strong {font-size:14px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guard-val {font:700 14px var(--mono);color:var(--accent);flex:none}
+.guard-meta {font-size:11px;color:var(--muted)}
+.guard-meta time {font:600 12px var(--mono);color:var(--soft)}
+.guard-ops {display:flex;align-items:center;gap:4px;flex:none}
+.standby-toggle {width:100%;padding:11px 16px;border-radius:13px;justify-content:flex-start;gap:10px;color:var(--soft);font-size:13px}
+.standby-toggle strong {color:var(--ink);font-weight:600}
+.standby-preview {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px;text-align:left}
+.standby-caret {display:inline-flex;align-items:center;gap:4px;color:var(--ice);font-size:12px;flex:none}
+.standby-toggle[aria-expanded=true] .standby-caret .icon {transform:rotate(180deg)}
+.standby-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.standby-row {display:flex;align-items:center;gap:12px;padding:11px 15px;border-radius:13px}
+.standby-info {flex:1;min-width:0;display:grid;gap:2px}
+.standby-info strong {font-size:14px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.standby-ops {display:flex;align-items:center;gap:6px;flex:none}
+.standby-ops .secondary {padding:5px 10px;font-size:12px}
+@keyframes pulseFocus {0%,100%{box-shadow:var(--shadow)}40%{box-shadow:0 0 0 2px var(--ice),0 0 28px color-mix(in srgb,var(--ice) 45%,transparent)}}
+.pulse-focus {animation:pulseFocus 1.4s ease-out}
 .card {display:flex;flex-direction:column;padding:17px 20px 11px;border-radius:16px;
   background:radial-gradient(ellipse 75% 120% at -10% 53%,color-mix(in srgb,var(--accent) 9%,transparent),transparent),var(--panel)}
 .card:hover {border-color:color-mix(in srgb,var(--accent) 44%,transparent);box-shadow:0 6px 32px color-mix(in srgb,var(--accent) 8%,transparent)}
@@ -471,7 +535,8 @@ pre {white-space:pre-wrap;font:14px/1.8 "Segoe UI","Microsoft YaHei",sans-serif;
   #filters span {font-size:11px}
   #search label {flex:1}
   #search input {width:100%}
-  .grid,.radar-grid {grid-template-columns:minmax(0,1fr)}
+  .grid,.grid-2,.glance-grid,.guard-grid,.standby-list,.radar-grid {grid-template-columns:minmax(0,1fr)}
+  .glance-title small {display:none}
   .card {padding:16px 18px 10px}
   .card-name h3 {font-size:16px}
   .gauge {width:min(116px,100%)}
