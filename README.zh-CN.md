@@ -56,6 +56,19 @@ python -B -m quotapilot mcp
 
 Windows 下执行 `.\scripts\install-nightly-task.ps1 -DryRun` 预演安装。去掉 `-DryRun` 会注册每天宿主本地时间 21:30 的任务，默认只采集和预览。安装时另传 `-Send` 才会启用真实投递。可用 `-At 20:30` 调整时间。先用 `-Uninstall -DryRun` 预演卸载，再用 `-Uninstall` 删除任务。任务使用仓库根目录配置和执行账户可见的环境变量。
 
+## Windows 托盘 Mini HUD 与独立桌面窗口
+
+不想常驻浏览器标签页时，可启动零第三方依赖的 PowerShell 5.1 系统托盘伴侣：
+
+```powershell
+powershell.exe -STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\scripts\tray.ps1 -Port 8765
+```
+
+- **状态变色图标与悬停摘要**：右下角圆环图标随全站状态实时变色（青=健康 / 紫=富余 / 橙=紧急冲刺或即将续费 / 红=偏紧 / 灰=离线），鼠标悬停即可查看各家剩余额度摘要。
+- **左键单击 Mini HUD**：在任务栏上方弹出深色圆角 WPF 悬浮卡片，展示官方重置预告条、各主力池进度条与倒计时、本地安全阀与待校准汇总，以及异步「刷新」和「打开驾驶舱」按钮；点击外部或按 `Esc` 自动收起。
+- **独立桌面窗口**：从托盘右键菜单或悬浮卡点「打开驾驶舱」，会自动用 Chrome / Edge 的 `--app=http://127.0.0.1:8765 --window-size=1360,880` 无地址栏独立窗口打开（也可在浏览器菜单选择“安装为应用”或创建同名桌面快捷方式并固定到任务栏）。
+- **登录自启提示**：若后端服务已由 Windows 计划任务或其他方式托管，启动托盘时加上 `-NoSpawnServer`（避免重复拉起或退出时误停服务）；通过计划任务启动时务必带上 `-STA`。
+
 ## 离线复验
 
 ```powershell

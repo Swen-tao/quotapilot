@@ -56,6 +56,19 @@ python -B -m quotapilot mcp
 
 On Windows, preview task registration with `.\scripts\install-nightly-task.ps1 -DryRun`. Running the script without switches registers a daily 21:30 **host-local** check and preview. Registration with `-Send` opts into actual delivery. Preview removal with `-Uninstall -DryRun`, then use `-Uninstall` to remove the task. The task uses the repository's local configuration and the environment of its Windows account.
 
+## Windows tray Mini HUD & standalone window
+
+For quick glance access without keeping a browser tab open, launch the zero-dependency PowerShell 5.1 tray companion:
+
+```powershell
+powershell.exe -STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\scripts\tray.ps1 -Port 8765
+```
+
+- **Status-colored tray icon & hover tooltip**: The ring icon reflects overall status (cyan = healthy, purple = surplus, amber = surge / renewal due, rose = tight, slate = offline), and hovering shows a compact quota summary.
+- **Left-click Mini HUD**: Opens a frameless rounded dark WPF popup anchored above the taskbar with any upcoming radar reset notice, per-pool progress bars and countdowns, local guardrail summary, an async **Refresh** button, and an **Open Dashboard** button. Click outside or press `Esc` to dismiss.
+- **Standalone app window**: Right-clicking the tray icon (or clicking **Open Dashboard**) opens Chrome or Edge in `--app=http://127.0.0.1:8765 --window-size=1360,880` mode with no address bar or tabs. You can also install the site as an app from the browser menu or pin a desktop shortcut using the same flags.
+- **Autostart**: When the server is already managed by Task Scheduler or another service, pass `-NoSpawnServer` so the tray attaches without starting or stopping the server. Pass `-STA` whenever launching from Task Scheduler.
+
 ## Offline verification
 
 ```powershell
