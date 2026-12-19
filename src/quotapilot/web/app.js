@@ -445,11 +445,12 @@ function renderPools() {
     container.innerHTML = `<div class="empty">${t('没有符合条件的额度池','No matching pools')}</div>`
     return
   }
-  const activeSubs = pools.filter(p => p.kind === 'subscription' && p.status !== 'stale_unknown')
+  const isUnobserved = p => p.status === 'stale_unknown' && (!p.updated_at || p.error === 'unobserved')
+  const activeSubs = pools.filter(p => p.kind === 'subscription' && !isUnobserved(p))
     .sort((a, b) => vendorFamily(a.id).localeCompare(vendorFamily(b.id)) || (a.window_hours || 999) - (b.window_hours || 999))
-  const activeFunds = pools.filter(p => (p.kind === 'api_cash' || p.kind === 'expiring_grant') && p.status !== 'stale_unknown')
-  const activeGuards = pools.filter(p => p.kind === 'local_guardrail' && p.status !== 'stale_unknown')
-  const standby = pools.filter(p => p.status === 'stale_unknown')
+  const activeFunds = pools.filter(p => (p.kind === 'api_cash' || p.kind === 'expiring_grant') && !isUnobserved(p))
+  const activeGuards = pools.filter(p => p.kind === 'local_guardrail' && !isUnobserved(p))
+  const standby = pools.filter(isUnobserved)
 
   const parts = []
   if (filter === 'all' && !search) {

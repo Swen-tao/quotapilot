@@ -395,7 +395,7 @@ function Update-HudAndTray {
     if ($data.radar -and $data.radar.events -and $data.radar.events.Count -gt 0) {
         $topAlert = $data.radar.events[0]
     } elseif ($data.alerts -and $data.alerts.Count -gt 0) {
-        $topAlert = $data.alerts[0]
+        $topAlert = $data.alerts | Where-Object { $_.source -ne 'window' } | Select-Object -First 1
     }
     if ($topAlert) {
         $cd = Format-Countdown ([string]$topAlert.at)
