@@ -80,7 +80,8 @@ def evaluate(provider, reading, now, events=(), *, deepseek=False):
         significant = leftover >= 30 if leftover is not None else (
             remaining is not None and amount(remaining) > amount(provider.get("surge_min", 0)))
         expiring = end and seconds <= 86400 and (pool["expires_at"] or kind == "expiring_grant")
-        last_tenth = end and seconds <= 86400 and (pool["elapsed_pct"] or 0) >= 90
+        short_window = kind == "subscription" and pool.get("window_hours") is not None and float(pool["window_hours"]) <= 6
+        last_tenth = end and seconds <= 86400 and (pool["elapsed_pct"] or 0) >= 90 and not short_window
         routine_surge = pool["non_rollover"] and significant and (expiring or last_tenth)
         has_event = any(event["provider"] == pool["id"] for event in events)
         renewal = pool["renewal_at"] and 0 <= (instant(pool["renewal_at"]) - now).total_seconds() <= 7 * 86400

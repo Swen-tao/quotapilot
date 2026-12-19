@@ -30,6 +30,26 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(pool("expiring_grant", {"remaining": 0}, expires_at=NOW + timedelta(hours=1))["status"], "tight")
         self.assertEqual(pool(reset_at=NOW - timedelta(seconds=1))["status"], "stale_unknown")
 
+    def test_short_window_skips_routine_surge_unless_event(self):
+        # 5h routine window near reset with >30% left should not raise surge_alert
+        short = pool(window_hours=5, reset_at=NOW + timedelta(minutes=10), data={"used_pct": 8})
+        self.assertNotEqual(short["status"], "surge_alert")
+        self.assertFalse(short["surge_window"])
+
+        # Explicit event / reset card on a 5h pool still raises surge_alert
+        reading = observation({"used_pct": 8}, "manual", NOW)
+        with_event = evaluate(
+            {"id": "x", "name": "X", "kind": "subscription", "window_hours": 5, "reset_at": NOW + timedelta(minutes=10)},
+            reading, NOW, events=[{"provider": "x", "at": (NOW + timedelta(hours=2)).isoformat(), "source": "aihot"}],
+        )
+        self.assertEqual(with_event["status"], "surge_alert")
+        self.assertTrue(with_event["surge_window"])
+
+        # Weekly 168h pool in final 10% with >=30% remaining still raises surge_alert
+        weekly = pool(window_hours=168, reset_at=NOW + timedelta(hours=10), data={"used_pct": 50})
+        self.assertEqual(weekly["status"], "surge_alert")
+        self.assertTrue(weekly["surge_window"])
+
     def test_stale_and_missing_are_not_measurements(self):
         for row in ({}, {"error": "timeout"}, {"updated_at": (NOW-timedelta(hours=25)).isoformat(), "used_pct": 0}):
             result = evaluate({"kind": "subscription", "id": "a"}, row, NOW)

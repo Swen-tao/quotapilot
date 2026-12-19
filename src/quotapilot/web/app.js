@@ -155,10 +155,13 @@ function core(books) {
       <circle cx="150" cy="150" r="${r-5}" stroke-dasharray="1 4" opacity=".45"/>
     </g>`
   }).join('')
-  const nextAlert = (dashboard.alerts || [])[0] || upcomingRadarEvents()[0]
+  const nextAlert = upcomingRadarEvents()[0]
+  const alertLabel = nextAlert && nextAlert.source === 'manual'
+    ? t('⚡ 距重置卡到期','⚡ RESET CARD DUE')
+    : t('⚡ 距官方重置','⚡ NEXT OFFICIAL RESET')
   const centerBody = nextAlert
     ? `${pill(dashboard.status)}
-      <span class="core-label">${t('⚡ 距官方重置','⚡ NEXT RESET')}</span>
+      <span class="core-label">${alertLabel}</span>
       <div class="core-countdown">${countdown(nextAlert.at)}</div>
       <span class="core-event" title="${esc(nextAlert.title)}">${esc(nextAlert.feed || poolName(nextAlert.provider))}</span>
       <time id="clock" class="clock-sub"></time>`
