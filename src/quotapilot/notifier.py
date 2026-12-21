@@ -107,7 +107,7 @@ def render(dashboard, event=None, lang="zh"):
                 extras.append(f"{cd}后{verb}" if zh else f"in {cd}")
             tail = f"（{' · '.join(extras)}）" if extras else ""
             lines.append(f"• {p['name']}：{val} · {label}{tail}")
-            if p["status"] in ("surge_alert", "tight", "surplus", "renewal_soon"):
+            if p.get("dispatch_blocked") or p["status"] in ("surge_alert", "tight", "surplus", "renewal_soon"):
                 lines.append(f"  ↳ {p['advice'][lang]}")
     if dashboard.get("alerts"):
         lines.extend(["", "⚡ " + ("24 小时重置冲刺：" if zh else "24h Surge Alerts:")])

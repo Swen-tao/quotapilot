@@ -12,7 +12,7 @@ def parser():
     root = argparse.ArgumentParser(prog="quotapilot")
     root.add_argument("--config")
     subs = root.add_subparsers(dest="command", required=True)
-    for name in ("serve", "check", "digest", "ingest", "recommend", "radar", "mcp"):
+    for name in ("serve", "check", "agy-usage", "digest", "ingest", "recommend", "radar", "mcp"):
         cmd = subs.add_parser(name)
         cmd.add_argument("--config", default=argparse.SUPPRESS)
         if name == "serve":
@@ -54,6 +54,9 @@ def main():
                 return 0
             case "check":
                 result = service.refresh()
+            case "agy-usage":
+                result = service.agy_usage()
+                failure = not result["ok"]
             case "ingest":
                 report = args.report if args.report is not None else sys.stdin.buffer.read(65537).decode("utf-8")
                 result = service.ingest(args.provider, report, "manual" if args.manual else "assistant")

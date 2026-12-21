@@ -2,7 +2,7 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from quotapilot.models import iso
@@ -34,6 +34,8 @@ class DispatchTests(Workspace):
             app.recommend(cash_authorized="false")
 
     def test_mcp_stdio_read_only_handshake_list_and_all_tools(self):
+        # 子进程使用真实时钟。以同一时钟写入本次读数，不放宽过期规则。
+        self.now = datetime.now(NOW.tzinfo)
         app = self.app()
         app.ingest("codex",{"used_pct":40})
         before = {p.name:p.read_bytes() for p in app.data.iterdir()}

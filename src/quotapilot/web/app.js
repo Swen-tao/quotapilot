@@ -338,6 +338,7 @@ function gauge(p,i) {
   </div>`
 }
 function pace(p) {
+  if (p.dispatch_blocked) return esc(p.advice?.[lang])
   if (p.status==='stale_unknown') return `${t('刷新来源或快速校准','Refresh or calibrate')} ${p.error && p.error!=='unobserved'?'· '+esc(p.error):''}`
   const used = p.used_pct, elapsed = p.elapsed_pct
   if (used == null || !elapsed || !p.deadline) return esc(p.advice?.[lang] || t('按需使用','Use as needed'))
@@ -376,7 +377,7 @@ function card(p,i) {
         ${p.remaining_pct!=null && p.unit!=='%' && p.unit!=='rounds'?`<b>${esc(p.remaining)} ${unit(p.unit)}</b>`:''}
       </div></div>
     <div class="card-foot"><span title="${stamp(p.updated_at,true)}">${dot}${source(p.source)} · ${stamp(p.updated_at)}</span>
-      ${btn('calibrate',t('校准','Calibrate'),'target','link',p.id)}</div>
+      ${p.usage_only?t('只读查询','Read only'):btn('calibrate',t('校准','Calibrate'),'target','link',p.id)}</div>
   </article>`
 }
 
@@ -400,13 +401,16 @@ function guardStrip(p) {
 }
 
 function standbyRow(p) {
+  const hint = p.usage_only ? (p.error==='agy_disabled' ? t('未开启只读查询','Read-only query disabled') :
+    t('请检查 agy 登录状态并刷新','Check agy sign-in and refresh')) :
+    (p.error && p.error!=='unobserved' ? esc(p.error) : t('暂无读数，点击右侧快速校准','No reading yet'))
   return `<article class="standby-row panel stale_unknown" data-pool="${esc(p.id)}">
     ${avatar(p)}
     <div class="standby-info">
       <strong title="${esc(p.name)}">${esc(p.name)}</strong>
-      <small>${kinds()[p.kind]} · ${p.error && p.error!=='unobserved' ? esc(p.error) : t('暂无读数，点击右侧快速校准','No reading yet')}</small>
+      <small>${kinds()[p.kind]} · ${hint}</small>
     </div>
-    <div class="standby-ops">${btn('calibrate',t('立即校准','Calibrate'),'target','secondary',p.id)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
+    <div class="standby-ops">${p.usage_only?'':btn('calibrate',t('立即校准','Calibrate'),'target','secondary',p.id)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
   </article>`
 }
 
@@ -543,7 +547,7 @@ function render() {
   if (view==='home') home()
   else if (view==='tokens') tokens()
   else radar()
-  $('#footer').innerHTML = `<span>${dot}${demo?t('演练沙盒 · 仅浏览器内存','Demo · In memory only'):d.external?t('本机运行 · 外部采集已开启','Local · External sources enabled'):t('本机运行 · 离线模式','Local · Offline')}</span>
+  $('#footer').innerHTML = `<span>${dot}${demo?t('演练沙盒 · 仅浏览器内存','Demo · In memory only'):d.external?t('本机运行 · 外部采集已开启','Local · External sources enabled'):d.allow_agy_usage?t('本机运行 · 仅查询 Antigravity','Local · Antigravity only'):t('本机运行 · 离线模式','Local · Offline')}</span>
     <span>${view==='tokens'?t('按北京时间统计 · UTC+8','Beijing time · UTC+8'):t('外环为剩余额度，内环光点为账期进度','Outer arc shows remaining quota · Inner marker shows elapsed time')}</span>
     <span>${t('上次刷新','Refreshed')} · ${stamp(d.refreshed_at)}</span>`
   clearInterval(clockTimer)
@@ -1077,7 +1081,7 @@ function recommend() {
     }
     const result = demo ? previewRanking(req) : await api('recommend',req)
     const reasons = {private_data:'仅公开数据',cash_unauthorized:'未授权现金',guardrail_only:'仅安全阀',unsupported_task:'任务类型不匹配',
-      tight:'额度偏紧',stale_unknown:'未校准',unit_mismatch:'单位不同',insufficient_budget:'可用量不足',surge_window:'紧急窗口',
+      agy_pair_not_ready:'五小时或周额度不足、未核实',tight:'额度偏紧',stale_unknown:'未校准',unit_mismatch:'单位不同',insufficient_budget:'可用量不足',surge_window:'紧急窗口',
       surplus:'富余',off_peak:'闲时半价',non_cash:'不使用现金',specialized:'任务匹配'}
     function ranked(rows) {
       return rows.map(r=>`<div class="entry"><div class="row"><b>${poolName(r.id)}</b><strong>${r.score??''}</strong></div>
@@ -1253,7 +1257,7 @@ function command() {
     ['refresh',t('刷新额度','Refresh pools'),'refresh'],['demo',demo?t('退出演练','Exit demo'):t('进入演练沙盒','Enter demo sandbox'),'rocket'],
     ['theme',t('切换深浅主题','Switch theme'),'moon'],['lang',t('切换语言 · English','Language · 中文'),'globe'],
     ['copy-digest',t('复制飞书日报','Copy Lark digest'),'copy'],
-    ...dashboard.pools.map(p=>['calibrate',t('校准','Calibrate')+' · '+p.name,'target',p.id])
+    ...dashboard.pools.filter(p=>!p.usage_only).map(p=>['calibrate',t('校准','Calibrate')+' · '+p.name,'target',p.id])
   ]
   palette.innerHTML = `<div class="finder">${icon('search')}
     <input role="combobox" aria-controls="commands" aria-expanded="true" autocomplete="off"

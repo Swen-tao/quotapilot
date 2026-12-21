@@ -1,23 +1,29 @@
 {
   "external": false,
+  "allow_agy_usage": false,
+  "workplan": {
+    "enabled": false,
+    "sessions": ["", "", "", "", "", "", ""],
+    "reserve_pct": 10,
+    "codex_weekly_only": false,
+    "deepseek": {"authorized": false, "scope": "public", "pool": "grant", "budget": "0", "unit": "CNY", "authorized_until": ""}
+  },
   "sources": {
     "codex": {"type": "codex_app_server", "timeout": 8},
     "grok": {"type": "grok_cli", "timeout": 8, "proxy_env": {}},
     "deepseek": {"type": "deepseek_api", "token_env": "DEEPSEEK_API_KEY"},
-    "rounds": {"type": "contract_gate", "path": "data/daily-usage-counter.json", "limits": {"agy": 4, "codex": 6}},
-    "antigravity": {"type": "antigravity_local", "path": "data/quota-summary.json"},
+    "antigravity": {"type": "agy_usage", "group": "gemini", "timeout": 8},
     "credits": {"type": "generic_http", "url": "https://example.invalid/balance", "token_env": "CREDITS_TOKEN", "paths": {"default": {"remaining": "data.balance", "unit": "data.currency"}}}
   },
   "providers": [
     {"id": "codex", "name": "Codex · 5h", "kind": "subscription", "source": "codex", "pool": "5h", "window_hours": 5, "ttl_hours": 5},
     {"id": "codex-week", "name": "Codex · Weekly", "kind": "subscription", "source": "codex", "pool": "weekly", "window_hours": 168},
     {"id": "grok", "name": "Grok Build", "kind": "subscription", "source": "grok", "pool": "weekly", "window_hours": 168, "public_only": true},
-    {"id": "antigravity", "name": "Antigravity", "kind": "subscription", "source": "antigravity", "pool": "5h", "window_hours": 5, "ttl_hours": 5},
-    {"id": "claude", "name": "Claude", "kind": "subscription", "source": "manual_and_assistant", "window_hours": 168},
+    {"id": "antigravity", "name": "Antigravity · 5h", "kind": "subscription", "source": "antigravity", "pool": "5h", "unit": "%", "window_hours": 5, "ttl_hours": 1},
+    {"id": "antigravity-week", "name": "Antigravity · Weekly", "kind": "subscription", "source": "antigravity", "pool": "weekly", "unit": "%", "window_hours": 168, "ttl_hours": 1},
+    {"id": "gemini-web", "name": "Gemini Web · Manual", "kind": "subscription", "source": "manual_and_assistant", "public_only": true, "unit": "%", "ttl_hours": 4},
     {"id": "deepseek", "name": "DeepSeek API", "kind": "api_cash", "source": "deepseek", "pool": "CNY.cash", "unit": "CNY", "public_only": true},
-    {"id": "grant", "name": "DeepSeek · Grant", "kind": "expiring_grant", "source": "deepseek", "pool": "CNY.grant", "unit": "CNY", "public_only": true},
-    {"id": "agy-guard", "name": "Antigravity · Daily", "kind": "local_guardrail", "source": "rounds", "pool": "agy", "limit": 4, "unit": "rounds", "window_hours": 24},
-    {"id": "codex-guard", "name": "Codex · Daily", "kind": "local_guardrail", "source": "rounds", "pool": "codex", "limit": 6, "unit": "rounds", "window_hours": 24}
+    {"id": "grant", "name": "DeepSeek · Grant", "kind": "expiring_grant", "source": "deepseek", "pool": "CNY.grant", "unit": "CNY", "public_only": true}
   ],
   "radar": {
     "enabled": true,
@@ -25,7 +31,6 @@
     "feeds": [
       {"id": "codex", "label": "Codex", "url": "https://aihot.news/api/v1/codex-resets", "provider": "codex"},
       {"id": "antigravity", "label": "Antigravity", "url": "https://aihot.news/api/v1/antigravity-resets", "provider": "antigravity"},
-      {"id": "claude", "label": "Claude", "url": "https://aihot.news/api/v1/claude-resets", "provider": "claude"},
       {"id": "grok-bot", "label": "Grok Bot", "url": "https://aihot.news/api/v1/grok-bot-resets", "provider": "grok"}
     ]
   },

@@ -98,3 +98,23 @@ AIHOT 第 1 版结构只从 `events` 提取将来事件。优先取 `schedule`�
 | `GET /api/reset-cards` · `POST /api/reset-cards` · `DELETE /api/reset-cards/{id}` | 列表、按 `provider/title/at` 登记、删除 |
 | `POST /api/radar` · `POST /api/digest` | 雷达刷新、晚报。`send` 和 `urgent` 默认均为 false |
 | `POST /api/recommend` · `/api/reservations/*` | 见 [PAIOS 契约](paios-contract.md) |
+
+## Antigravity 实测与工作时段建议
+
+将示例复制为私有配置。仅开启 allow_agy_usage 时，可在保持 external 关闭的情况下运行
+以下命令。登录请用受支持的 Google 账号，当前适配 Gemini 组。参考
+[Google 的额度命令](https://antigravity.google/docs/cli/commands/usage/)。
+
+    python -m quotapilot --config config.local.json agy-usage
+
+只执行一次 agy usage --json。不会发模型消息、启动网页、刷新其他提供方或花费 API 余额。
+订阅的短窗及周窗来自同一次返回。缺项、过期、次数型读数和失败一律按未知处理。请保留示例
+中的 antigravity 及 antigravity-week 两项。旧文件导出适配器可另取 ID 读取，不能填充实时建议。
+合约启动次数仍可用作单独的本地保护，示例不再把它放进订阅。
+
+workplan.sessions 从周一排到周日，按 UTC+8 填同日 HH:MM-HH:MM，空串代表休息。
+reserve_pct 表示预留的周额度百分点。工作建议只分配剩余时间的参考预算，不执行或预占任务。
+只有周窗口的 Codex 套餐可以打开 codex_weekly_only 并停用短窗口。
+DeepSeek Harness 只在可验证的余额、用途、授权和失效时间都满足条件时优先推荐。现金需额外明确许可。
+飞书命令「查AG额度」「查 Antigravity 额度」「今晚建议」都使用相同的只读结果。
+定时发送由宿主在工作时段内调用 Service.agy_usage()，单独运行本项目不注册定时任务。

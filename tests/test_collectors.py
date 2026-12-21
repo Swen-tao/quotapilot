@@ -28,7 +28,8 @@ def target(key, source, pool="default", kind="subscription"):
 
 class CollectorTests(Workspace):
     def test_registry_codex_handshake_and_both_windows(self):
-        self.assertEqual(len(REGISTRY), 7)
+        self.assertIn("codex_app_server", REGISTRY)
+        self.assertIn("agy_usage", REGISTRY)
         app = self.app([target("short", "c", "5h"), target("week", "c", "weekly")],
                        sources={"c": {"type": "codex_app_server", "command": self.script(CODEX)}}, external=True)
         short, week = app.refresh()["pools"]

@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
-from . import cli, http, local, manual
+from . import agy, cli, http, local, manual
 from .base import REGISTRY, Collector
 from ..models import MANUAL, observation, validate_reading
 from ..transport import diagnostic

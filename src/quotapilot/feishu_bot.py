@@ -145,9 +145,10 @@ def build_recommend_card(dashboard: dict[str, Any], result: dict[str, Any], *,
         "non_cash": "不花现金", "specialized": "任务匹配",
         "private_data": "仅限公开数据", "cash_unauthorized": "未授权现金",
         "guardrail_only": "仅安全阀", "tight": "偏紧", "stale_unknown": "待校准",
+        "agy_pair_not_ready": "五小时或周额度不足、未核实",
         "unit_mismatch": "单位不匹配", "insufficient_budget": "余额不足",
     }
-    lines = [f"策略：{'私密数据' if privacy == 'private' else '公开数据'} · {'允许现金' if cash_authorized else '不花现金'}", ""]
+    lines = [f"策略：{'私密数据' if privacy == 'private' else '公开数据'} · {'可推荐现金池（不授权支付）' if cash_authorized else '不花现金'}", ""]
     recs = result.get("recommendations", [])
     if recs:
         lines.append("**✅ 优先派单顺序**")
@@ -329,10 +330,11 @@ def _match_provider(dashboard: dict[str, Any], token: str) -> str | None:
 
 HELP_TEXT = (
     "🛰️ **算力领航员 QuotaPilot 指令表**\n\n"
+    "• `查AG额度` / `今晚建议` 只查 Antigravity 五小时和周额度，并结合工作时段给建议\n"
     "• `查额度` / `状态`：查看实时额度总览卡片\n"
     "• `刷新`：立刻重新采集全部数据源并回报\n"
     "• `雷达`：查看四路 AIHOT 重置监控与 24h 预警\n"
-    "• `推荐 [私密|公开] [现金]`：调用 PAIOS 问路推荐最优工具\n"
+    "• `推荐 [私密|公开] [现金]`：默认排除现金池。`推荐 现金` 仅展示候选，不授权支付\n"
     "• `记账 <工具名> <余量描述>`：一句话校准（例：`记账 OpenAI 剩78美元 2026-12-31到期`）\n"
     "• `重置卡 <工具名> <名称> <YYYY-MM-DD HH:MM>`：登记一张个人重置卡\n"
     "• `测试重置通知`：立即演练一张四路重置雷达快报卡片\n"
@@ -348,6 +350,8 @@ def handle_command(service: Any, text: str, sender_open_id: str, allowed_open_id
     low = clean.lower()
     if not clean or low in ("help", "帮助", "?", "？", "菜单"):
         return {"ok": True, "kind": "text", "text": HELP_TEXT}
+    if re.fullmatch(r"(?:查\s*(?:ag|antigravity)\s*额度|今晚建议)", low):
+        return {"ok": True, "kind": "text", "text": service.agy_usage()["text"]}
     if low in ("查额度", "额度", "状态", "status", "dashboard"):
         dash = service.dashboard()
         return {"ok": True, "kind": "card", "card": build_status_card(dash)}
@@ -368,8 +372,14 @@ def handle_command(service: Any, text: str, sender_open_id: str, allowed_open_id
             }]
         return {"ok": True, "kind": "card", "card": build_reset_alert_card(notices, test_mode=True)}
     if low.startswith(("推荐", "调度", "recommend")):
-        privacy = "private" if any(w in clean for w in ("私密", "隐私", "private")) else "public"
-        cash = any(w in clean for w in ("现金", "付费", "cash"))
+        privacy = "private" if any(w in low for w in ("私密", "隐私", "private")) else "public"
+        # 原文整句匹配，仅影响推荐。拒绝含否定、疑问、额外指令或插入提及的模糊表达。
+        cash = re.fullmatch(
+            r"(?:@_user_[0-9]+[ \t]+)?(?:推荐|调度|recommend)"
+            r"(?:[ \t]+(?:私密|隐私|公开|private|public))?"
+            r"[ \t]+(?:允许现金|允许付费|现金|付费|allow[ \t]+cash|cash)",
+            text.strip().lower(),
+        ) is not None
         dash = service.dashboard()
         res = service.recommend(task_type="general", privacy=privacy, estimate=0, unit=None, cash_authorized=cash)
         return {"ok": True, "kind": "card", "card": build_recommend_card(dash, res, privacy=privacy, cash_authorized=cash)}

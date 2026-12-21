@@ -64,6 +64,41 @@ class FeishuBotTests(Workspace):
         self.assertEqual(demo["kind"], "card")
         self.assertIn("[演练]", demo["card"]["header"]["title"]["content"])
 
+    def test_negated_or_ambiguous_cash_is_not_recommended(self):
+        app = self.app([{"id": "paid", "name": "API", "kind": "api_cash", "unit": "USD"}])
+        app.ingest("paid", {"remaining": 10})
+        for command in ("推荐", "推荐 不付费", "推荐 禁止现金", "recommend no cash",
+                        "推荐 现金？", "推荐 允许付费 但不要扣费", "推荐 仅考虑现金以外的",
+                        "调度 私密 现金 不允许", "recommend cashless", "recommend not cash",
+                        "推荐 现@_user_2金", "推荐 公开 私密 现金", "推荐 现金\n禁止付费",
+                        "recommend PRIVATE NO CASH"):
+            with self.subTest(command=command):
+                reply = handle_command(app, command, "owner", "owner")
+                body = reply["card"]["elements"][0]["content"]
+                self.assertIn("未授权现金", body)
+                self.assertNotIn("**API**", body)
+                if "PRIVATE" in command:
+                    self.assertIn("私密数据", body)
+        default = handle_card_action(app, {"cmd": "recommend_default"}, "owner", "owner")
+        self.assertIn("未授权现金", default["card"]["elements"][0]["content"])
+
+    def test_explicit_cash_only_changes_recommendations(self):
+        app = self.app([{"id": "paid", "name": "API", "kind": "api_cash", "unit": "USD"}])
+        app.ingest("paid", {"remaining": 10})
+        before = {p.name: p.read_bytes() for p in app.data.iterdir()}
+        for command in ("推荐 现金", "@_user_1 推荐 私密 现金", "调度 公开 允许付费",
+                        "推荐 允许现金", "recommend cash", "recommend private allow cash",
+                        "recommend PRIVATE CASH"):
+            with self.subTest(command=command):
+                reply = handle_command(app, command, "owner", "owner")
+                body = reply["card"]["elements"][0]["content"]
+                self.assertIn("**API**", body)
+                if "私密" in command or "private" in command.lower():
+                    self.assertIn("私密数据", body)
+        self.assertEqual({p.name: p.read_bytes() for p in app.data.iterdir()}, before)
+        with self.assertRaises(PermissionError):
+            app.reservation("reserve", {"provider": "paid", "held": 1})
+
     def test_radar_notice_diff_and_multi_provider_alert_card(self):
         dash1 = {
             "now": "2026-12-19T14:20:00+08:00",

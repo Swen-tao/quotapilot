@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+from . import workplan
 from .collectors import REGISTRY, collect_all
 from .health_engine import evaluate, overview
 from .models import LEDGERS, MANUAL, amount, identifier, instant, iso, now_bj, percent, validate_reading
@@ -13,6 +14,17 @@ from .paios_contract import BudgetReservationStore, exposure, recommend_dispatch
 from .reset_radar import refresh_radar, surge_plan, upcoming
 from .storage import append, locked, read_json, write_json
 from .token_usage import TokenUsage
+
+AGY_WINDOWS = {"antigravity": "5h", "antigravity-week": "weekly"}
+AGY_HINTS = {
+    "agy_disabled": "尚未开启 Antigravity 只读查询，请在本机设置 allow_agy_usage。",
+    "agy_configuration": "请核对 Antigravity 设置，五小时和周额度应来自同一组 Gemini 订阅。",
+    "not_found": "未找到 agy，请检查本机安装路径。",
+    "timeout": "查询超时，稍后再查。本次不使用旧余额。",
+    "command_failed": "请检查 agy 版本和 Google 账号登录状态。仅使用 API 密钥不能查订阅。",
+    "policy_denied": "当前系统没有运行 agy 的权限。",
+    "invalid_response": "未取得完整额度，请用 agy 1.5.22 或更新版本检查订阅和登录状态。",
+}
 
 EDITABLE = {"name", "kind", "enabled", "unit", "limit", "source", "pool", "window_hours",
             "expires_at", "renewal_at", "ttl_hours", "public_only", "non_rollover", "tasks",
@@ -40,7 +52,13 @@ def _point(at, row, spec):
     return {"at": at, "remaining_pct": pct, "remaining": None if remaining is None else str(remaining)}
 
 
-def _history(path, providers):
+def _agy_reading(row, provider, source):
+    return (row.get("source") == provider.get("source") and row.get("agy_sample")
+            and row.get("agy_group") == source.get("group", "gemini")
+            and row.get("agy_window") == provider.get("pool"))
+
+
+def _history(path, providers, sources):
     """只读最后 2 MB，忽略截开的首行、未写完的尾行及损坏的单池观测。"""
     cap = 2_000_000
     try:
@@ -68,6 +86,9 @@ def _history(path, providers):
         for key, row in readings.items():
             current = providers.get(key)
             if not current or not current.get("enabled", True) or not isinstance(row, dict) or row.get("error"):
+                continue
+            source = sources.get(current.get("source"), {})
+            if source.get("type") == "agy_usage" and not _agy_reading(row, current, source):
                 continue
             spec = specs.get(key, current)
             if not isinstance(spec, dict) or any(
@@ -124,6 +145,12 @@ def validate(provider, sources):
             raise ValueError("incorrect DeepSeek ledger")
         if provider.get("unit", currency) != currency:
             raise ValueError("incorrect currency")
+    if kind == "agy_usage":
+        hours = {"5h": 5, "weekly": 168}.get(provider.get("pool"))
+        if (not hours or provider["kind"] != "subscription" or provider.get("unit", "%") != "%"
+                or provider.get("window_hours", hours) != hours or "limit" in provider or "reset_at" in provider):
+            raise ValueError("expected an Antigravity subscription window")
+        provider.setdefault("ttl_hours", 1)
     if kind == "contract_gate" and provider["kind"] != "local_guardrail":
         raise ValueError("incorrect guardrail ledger")
     return provider
@@ -143,6 +170,7 @@ class Service:
         self.config = read_json(path)
         self.sources = self.config.get("sources", {})
         self.external = not self.example and self.config.get("external") is True
+        self.allow_agy_usage = not self.example and self.config.get("allow_agy_usage", self.external) is True
         self.data = self.root / "data"
         self.state = self.data / "state.json"
         self.clock = clock
@@ -227,21 +255,59 @@ class Service:
             target = self._providers(state)[provider]
             if origin not in ("manual", "assistant") or not target.get("enabled", True):
                 raise ValueError("invalid origin or disabled")
+            if self.sources.get(target.get("source"), {}).get("type") == "agy_usage":
+                raise ValueError("Antigravity 订阅只接受 agy 查询结果")
             spec = {"report": report, "origin": origin}
             row = REGISTRY[MANUAL](spec, self.root, now).collect()["default"]
             validate_reading(target, row)
             self._persist(state, {provider: row}, now)
             return row
 
-    def refresh(self, radar_only=False, radar_min_interval=None):
+    def _agy_source(self, providers):
+        """飞书和工作建议仅使用约定的 Gemini 组，防止混用账号、手工读数或本机计数。"""
+        names = set()
+        for key, window in AGY_WINDOWS.items():
+            target = providers.get(key, {})
+            name = target.get("source")
+            source = self.sources.get(name, {})
+            if (not target.get("enabled", True) or target.get("pool") != window
+                    or source.get("type") != "agy_usage" or source.get("group", "gemini") != "gemini"):
+                return None
+            names.add(name)
+        return names.pop() if len(names) == 1 else None
+
+    def _collect(self, providers, now, agy_only, sample):
+        if agy_only:
+            if not self._agy_source(providers):
+                return {}
+            targets = [providers[key] for key in AGY_WINDOWS]
+            rows = {}
+        else:
+            targets, other = [], []
+            for spec in providers.values():
+                kind = self.sources.get(spec.get("source"), {}).get("type")
+                (targets if kind == "agy_usage" else other).append(spec)
+            rows = collect_all(other, self.sources, self.root, now, self.external)
+        if self.allow_agy_usage and targets:
+            # 即便单独授权，也绝不把外部访问权限传给其他采集器。
+            readings = collect_all(targets, self.sources, self.root, now, True)
+            for key, row in readings.items():
+                source = self.sources[providers[key]["source"]]
+                row.update(agy_group=source.get("group", "gemini"), agy_window=providers[key]["pool"],
+                           agy_sample=sample)
+            rows.update(readings)
+        return rows
+
+    def refresh(self, radar_only=False, radar_min_interval=None, *, agy_only=False):
         with locked(self.data, "refresh"):
             now = self.clock()
             before = self._read()
             providers = self._providers(before)
-            rows = {} if radar_only else collect_all(providers.values(), self.sources, self.root, now, self.external)
+            sample = uuid4().hex
+            rows = {} if radar_only else self._collect(providers, now, agy_only, sample)
             radar = self.config.get("radar", {})
             cache = before.get("radar", {})
-            if self.external and radar.get("enabled"):
+            if not agy_only and self.external and radar.get("enabled"):
                 cache = refresh_radar(radar, cache, now, min_interval=radar_min_interval)
             with locked(self.data):
                 state = self._read()
@@ -251,26 +317,45 @@ class Service:
                     previous = state.get("readings", {}).get(key, {})
                     if current[key] != providers[key] or previous != before.get("readings", {}).get(key, {}):
                         del rows[key]
-                    elif row.get("error") and previous.get("updated_at"):
+                    elif row.get("error") and not row.get("agy_sample") and previous.get("updated_at"):
                         row["updated_at"] = previous["updated_at"]
-                state["radar"] = cache
-                if not radar_only:
-                    state["refreshed_at"] = iso(now)
-                self._persist(state, rows, now)
-            if not radar_only:
-                self.budget.sweep_overdue()
-        if not radar_only:
-            # 用量采集有独立的锁。CLI 等待或缓存写入失败均不影响已完成的额度和雷达刷新。
-            try:
-                self._tokens.refresh(self.config.get("token_usage", {}), now, self.external)
-            except Exception:
-                pass
+                if not agy_only:
+                    state["radar"] = cache
+                    if not radar_only:
+                        state["refreshed_at"] = iso(now)
+                if rows or not agy_only:
+                    self._persist(state, rows, now)
+            if agy_only or radar_only:
+                # 在刷新锁内读取本次采样，定向查询只展示已有的 Token 缓存。
+                return self.dashboard(agy_sample=sample if agy_only else None)
+            self.budget.sweep_overdue()
+        # 用量采集有独立的锁。CLI 等待或缓存写入失败均不影响已完成的额度和雷达刷新。
+        try:
+            self._tokens.refresh(self.config.get("token_usage", {}), now, self.external)
+        except Exception:
+            pass
         return self.dashboard()
+
+    def agy_usage(self):
+        """单独刷新 Gemini 两个窗口。仅向调用者返回这两个窗口和工作建议。"""
+        dash = self.refresh(agy_only=True)
+        pools = [pool for pool in dash["pools"] if pool["id"] in AGY_WINDOWS]
+        advice = workplan.advice(dash, self.config.get("workplan", {}), instant(dash["now"]))
+        errors = [pool["error"] for pool in pools if pool["error"]]
+        if len(pools) != len(AGY_WINDOWS):
+            errors.insert(0, "agy_configuration")
+        text = advice["text"]
+        if errors and not any(pool["remaining_pct"] == 0 for pool in pools):
+            text = AGY_HINTS.get(errors[0], "本次额度未核实，请稍后重查。") + "\n" + text
+        result = {"ok": not errors, "now": dash["now"], "pools": pools, "advice": advice, "text": text}
+        if errors:
+            result["error"] = errors[0]
+        return result
 
     def token_usage(self, range_key="7d", source="all"):
         return self._tokens.summary(self.config.get("token_usage", {}), self.clock(), self.external, range_key, source)
 
-    def dashboard(self):
+    def dashboard(self, *, agy_sample=None):
         now = self.clock()
         state = self._read()
         providers = self._providers(state)
@@ -282,18 +367,50 @@ class Service:
             now - instant(cache["updated_at"])).total_seconds() <= 86400
         events = upcoming(cards + (feed if fresh else []), now)
         pools, alerts = [], []
+        # 旧本地摘要和手工池也可能使用这两个 ID。定向查询始终要求真实的双窗配置。
+        require_agy = agy_sample is not None or any(
+            self.sources.get(providers.get(key, {}).get("source"), {}).get("type") == "agy_usage"
+            for key in AGY_WINDOWS)
+        invalid_agy = require_agy and not self._agy_source(providers)
+        agy_groups = {}
         entries = self.budget.entries()
         for key, spec in providers.items():
             if not spec.get("enabled", True):
                 continue
             row = state.get("readings", {}).get(key, {})
             source = self.sources.get(spec.get("source"), {})
+            is_agy = source.get("type") == "agy_usage"
+            if key in AGY_WINDOWS and invalid_agy:
+                row = {"error": "agy_configuration"}
+            elif is_agy:
+                if not self.allow_agy_usage:
+                    row = {"error": "agy_disabled"}
+                elif not _agy_reading(row, spec, source) or (agy_sample and row["agy_sample"] != agy_sample):
+                    row = {"error": "unobserved"}
             pool = evaluate(spec, row, now, events, deepseek=source.get("type") == "deepseek_api")
             held, spent = exposure(entries, key, pool["updated_at"])
             pool.update(held=str(held), unreflected_spend=str(spent), available=None)
             if pool["remaining"] is not None:
                 pool["available"] = str(max(0, amount(pool["remaining"]) - held - spent))
             pools.append(pool)
+            if is_agy:
+                pool["usage_only"] = True
+                agy_groups.setdefault(spec["source"], []).append((pool, row.get("agy_sample")))
+        # 保留每个窗口的真实读数。推荐、预占和冲刺需要同一次查询的两个窗口都可用。
+        for group in agy_groups.values():
+            if (len(group) == 2 and {p["pool"] for p, _ in group} == {"5h", "weekly"}
+                    and len({stamp for _, stamp in group}) == 1
+                    and all(p["status"] not in ("stale_unknown", "tight")
+                            and p["available"] and amount(p["available"]) > 0 for p, _ in group)):
+                continue
+            for pool, _ in group:
+                pool.update(dispatch_blocked=True, surge_window=False,
+                            advice={"zh": "五小时和周额度都可用时才能派单。",
+                                    "en": "Both Antigravity windows must be available."})
+                if pool["status"] == "surge_alert":
+                    pool["status"] = "healthy"
+        for pool in pools:
+            key = pool["id"]
             relevant = [event for event in events if event["provider"] == key]
             if pool["surge_window"] and not relevant:
                 relevant = [{"provider": key, "at": pool["deadline"], "title": pool["name"],
@@ -306,13 +423,13 @@ class Service:
         status = next((s for s in ranking if any(p["status"] == s for p in pools)), "stale_unknown")
         return {"now": iso(now), "example": self.example, "external": self.external,
                 "token_usage_today": self._tokens.today(self.config.get("token_usage", {}), now, self.external),
-                "refreshed_at": state.get("refreshed_at"), "status": status,
+                "allow_agy_usage": self.allow_agy_usage, "refreshed_at": state.get("refreshed_at"), "status": status,
                 "sources": {name: cfg["type"] for name, cfg in self.sources.items()},
                 "providers": [{k: v for k, v in spec.items() if k in EDITABLE or k == "id"}
                               for spec in providers.values()],
                 "pools": pools, "ledgers": overview(pools), "cards": cards,
                 "alerts": sorted(alerts, key=lambda item: item["seconds"]),
-                "history": _history(self.data / "snapshots.jsonl", providers),
+                "history": _history(self.data / "snapshots.jsonl", providers, self.sources),
                 "radar": {"events": feed, "updated_at": cache.get("updated_at"), "error": cache.get("error"),
                           "feeds": cache.get("feeds", []) if enabled else [],
                           "monitor": cache.get("monitor") if enabled else None,
@@ -321,7 +438,21 @@ class Service:
                           "signals": cache.get("signals", []) if enabled else []}}
 
     def recommend(self, **kwargs):
-        return recommend_dispatch(self.dashboard()["pools"], **kwargs)
+        pools = self.dashboard()["pools"]
+        result = recommend_dispatch([pool for pool in pools if not pool.get("dispatch_blocked")], **kwargs)
+        result["blocked"].extend({"id": pool["id"], "reasons": ["agy_pair_not_ready"]}
+                                 for pool in pools if pool.get("dispatch_blocked"))
+        # 两个时间窗是同一订阅的限制。仅两者均符合本次用途时推荐一次。
+        if any(p["id"] in AGY_WINDOWS and p.get("usage_only") for p in pools):
+            choices = result["recommendations"]
+            accepted = {item["id"] for item in choices if item["id"] in AGY_WINDOWS}
+            if accepted != set(AGY_WINDOWS):
+                result["blocked"].extend({"id": key, "reasons": ["agy_pair_not_ready"]}
+                                         for key in sorted(accepted))
+                accepted.clear()
+            result["recommendations"] = [item for item in choices if item["id"] not in AGY_WINDOWS
+                                         or (accepted and item["id"] == "antigravity")]
+        return result
 
     def reservation(self, action, fields):
         if action == "reserve":
@@ -329,7 +460,7 @@ class Service:
                 pools = self.dashboard()["pools"]
                 key = fields["provider"]
                 pool = next((p for p in pools if p["id"] == key), None)
-                if not pool or pool["remaining"] is None:
+                if not pool or pool.get("dispatch_blocked") or pool["remaining"] is None:
                     raise ValueError("unknown capacity")
                 if pool["kind"] == "api_cash" and fields.get("cash_authorized") is not True:
                     raise PermissionError("cash denied")
