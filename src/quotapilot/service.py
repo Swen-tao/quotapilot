@@ -1,6 +1,7 @@
 """CLI、HTTP 和 MCP 的共同应用层。可信连接配置与界面编辑字段分离。"""
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -10,7 +11,7 @@ from .collectors import REGISTRY, collect_all
 from .health_engine import evaluate, overview
 from .models import LEDGERS, MANUAL, amount, identifier, instant, iso, now_bj, percent, validate_reading
 from .notifier import notify
-from .paios_contract import BudgetReservationStore, exposure, recommend_dispatch
+from .paios_contract import BudgetReservationStore, _resolve_pair_id, exposure, recommend_dispatch
 from .reset_radar import refresh_radar, surge_plan, upcoming
 from .storage import append, locked, read_json, write_json
 from .token_usage import TokenUsage
@@ -295,6 +296,9 @@ class Service:
                 source = self.sources[providers[key]["source"]]
                 row.update(agy_group=source.get("group", "gemini"), agy_window=providers[key]["pool"],
                            agy_sample=sample)
+                if row.get("updated_at"):
+                    sampled = iso(now) if instant(row["updated_at"]) > instant(now) else row["updated_at"]
+                    row["ledger_observed_at"] = sampled
             rows.update(readings)
         return rows
 
@@ -388,7 +392,7 @@ class Service:
                 elif not _agy_reading(row, spec, source) or (agy_sample and row["agy_sample"] != agy_sample):
                     row = {"error": "unobserved"}
             pool = evaluate(spec, row, now, events, deepseek=source.get("type") == "deepseek_api")
-            held, spent = exposure(entries, key, pool["updated_at"])
+            held, spent = exposure(entries, key, self._exposure_observed_at(row, pool["updated_at"], now))
             pool.update(held=str(held), unreflected_spend=str(spent), available=None)
             if pool["remaining"] is not None:
                 pool["available"] = str(max(0, amount(pool["remaining"]) - held - spent))
@@ -454,11 +458,101 @@ class Service:
                                          or (accepted and item["id"] == "antigravity")]
         return result
 
+    def _agy_pair_mode(self, providers=None):
+        return bool(self._agy_source(providers if providers is not None else self._providers(self._read())))
+
+    def _agy_usage_pool(self, key, providers=None):
+        spec = (providers if providers is not None else self._providers(self._read())).get(key) or {}
+        return self.sources.get(spec.get("source"), {}).get("type") == "agy_usage"
+
+    def _exposure_observed_at(self, row, observed_at, now=None):
+        fixed = row.get("ledger_observed_at") if isinstance(row, dict) else None
+        if fixed:
+            return fixed
+        if not observed_at:
+            return observed_at
+        now = self.clock() if now is None else now
+        return iso(now) if instant(observed_at) > instant(now) else observed_at
+
+    @staticmethod
+    def _pool_valid_until(pool):
+        bounds = []
+        ttl = pool.get("ttl_hours")
+        if pool.get("updated_at") is not None and ttl is not None:
+            bounds.append(instant(pool["updated_at"]) + timedelta(seconds=float(ttl) * 3600))
+        for stamp in (pool.get("reset_at"), pool.get("expires_at"), pool.get("deadline")):
+            if stamp:
+                bounds.append(instant(stamp))
+        return iso(min(bounds)) if bounds else None
+
+    def _pair_hold(self, fields, *names):
+        for name in names:
+            if name in fields and fields[name] is not None:
+                size = amount(fields[name])
+                if not size:
+                    raise ValueError("empty hold")
+                return fields[name]
+        raise ValueError("empty hold")
+
+    def _agy_windows_ready(self, pools, readings, now):
+        short, week = pools.get("antigravity"), pools.get("antigravity-week")
+        sample_5h = readings.get("antigravity", {}).get("agy_sample")
+        sample_week = readings.get("antigravity-week", {}).get("agy_sample")
+        if not short or not week or not sample_5h or sample_5h != sample_week:
+            raise ValueError("unknown capacity")
+        for pool in (short, week):
+            if (pool.get("dispatch_blocked") or pool["remaining"] is None
+                    or pool["status"] in ("tight", "stale_unknown")):
+                raise ValueError("unknown capacity")
+            for stamp in (pool.get("reset_at"), pool.get("expires_at"), pool.get("deadline")):
+                if stamp and instant(stamp) <= instant(now):
+                    raise ValueError("unknown capacity")
+            ttl = pool.get("ttl_hours")
+            if pool.get("updated_at") is not None and ttl is not None:
+                age = (instant(now) - instant(pool["updated_at"])).total_seconds()
+                if age < -60 or age > float(ttl) * 3600:
+                    raise ValueError("unknown capacity")
+        return short, week
+
+    def _pair_action_id(self, fields):
+        pair_id = _resolve_pair_id(fields.get("reservation_id"), fields.get("group_id"))
+        if not pair_id:
+            raise KeyError("group_id")
+        return pair_id
+
+    def _reserve_agy_pair(self, fields):
+        pair_id = _resolve_pair_id(fields.get("reservation_id"), fields.get("group_id"))
+        with locked(self.data):
+            state = self._read()
+            providers = self._providers(state)
+            if not self._agy_pair_mode(providers):
+                raise ValueError("agy pair not configured")
+            readings = state.get("readings", {})
+            pools = {pool["id"]: pool for pool in self.dashboard()["pools"]}
+            self._agy_windows_ready(pools, readings, self.clock())
+            short, week = pools["antigravity"], pools["antigravity-week"]
+            if (fields.get("unit", "%") != "%" or short["unit"] != "%" or week["unit"] != "%"):
+                raise ValueError("unit mismatch")
+            held_5h = self._pair_hold(fields, "held_5h", "short_held")
+            held_week = self._pair_hold(fields, "held_week", "weekly_held")
+            fresh = {pool["id"]: pool for pool in self.dashboard()["pools"]}
+            fresh_readings = self._read().get("readings", {})
+            short, week = self._agy_windows_ready(fresh, fresh_readings, self.clock())
+            return self.budget.reserve_agy_pair(
+                held_5h, held_week, short["remaining"], week["remaining"], unit="%",
+                observed_at_5h=self._exposure_observed_at(fresh_readings.get("antigravity"), short["updated_at"]),
+                observed_at_week=self._exposure_observed_at(fresh_readings.get("antigravity-week"), week["updated_at"]),
+                valid_until_5h=self._pool_valid_until(short),
+                valid_until_week=self._pool_valid_until(week),
+                reservation_id=pair_id)
+
     def reservation(self, action, fields):
         if action == "reserve":
             with locked(self.data):
                 pools = self.dashboard()["pools"]
                 key = fields["provider"]
+                if self._agy_usage_pool(key):
+                    raise ValueError("agy pair requires reserve_agy_pair")
                 pool = next((p for p in pools if p["id"] == key), None)
                 if not pool or pool.get("dispatch_blocked") or pool["remaining"] is None:
                     raise ValueError("unknown capacity")
@@ -466,10 +560,18 @@ class Service:
                     raise PermissionError("cash denied")
                 if fields.get("unit", pool["unit"]) != pool["unit"]:
                     raise ValueError("unit mismatch")
+                row = self._read().get("readings", {}).get(key, {})
                 return self.budget.reserve(key, fields["held"], pool["remaining"], unit=pool["unit"],
-                                           observed_at=pool["updated_at"], reservation_id=fields.get("reservation_id"))
+                                           observed_at=self._exposure_observed_at(row, pool["updated_at"]),
+                                           reservation_id=fields.get("reservation_id"))
+        if action == "reserve_agy_pair":
+            return self._reserve_agy_pair(fields)
         if action == "release_unsubmitted":
             return self.budget.release_unsubmitted(**fields)
+        if action == "release_agy_pair":
+            return self.budget.release_agy_pair(self._pair_action_id(fields),
+                                                never_dispatched=fields["never_dispatched"],
+                                                egress_sealed=fields["egress_sealed"])
         if action == "settle":
             trusted = self.config.get("receipts", {}).get(fields["receipt_id"])
             if not trusted or trusted["reservation_id"] != fields["reservation_id"] or (
@@ -477,6 +579,22 @@ class Service:
             ):
                 raise PermissionError("untrusted receipt")
             return self.budget.settle(**fields)
+        if action == "settle_agy_pair":
+            trusted = self.config.get("receipts", {}).get(fields["receipt_id"])
+            group_id = self._pair_action_id(fields)
+            try:
+                bound = None
+                if trusted:
+                    bound = _resolve_pair_id(trusted.get("reservation_id"), trusted.get("group_id"))
+                matched = (trusted and bound == group_id
+                           and amount(trusted["actual_5h"]) == amount(fields["actual_5h"])
+                           and amount(trusted["actual_week"]) == amount(fields["actual_week"]))
+            except (KeyError, TypeError, ValueError):
+                matched = False
+            if not matched:
+                raise PermissionError("untrusted receipt")
+            return self.budget.settle_agy_pair(group_id, fields["actual_5h"], fields["actual_week"],
+                                               fields["receipt_id"])
         if action == "sweep_overdue":
             return self.budget.sweep_overdue()
         raise KeyError(action)
