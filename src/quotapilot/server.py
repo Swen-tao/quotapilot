@@ -5,9 +5,10 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .storage import encode
+from .token_usage import RANGES, SOURCES
 from .transport import diagnostic
 
 WEB = Path(__file__).with_name("web")
@@ -93,6 +94,14 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET":
             if path == "/api/dashboard":
                 return app.dashboard()
+            if path == "/api/token-usage":
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2, strict_parsing=True)
+                if set(query) - {"range", "source"} or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("invalid parameters")
+                window, source = query.get("range", ["7d"])[0], query.get("source", ["all"])[0]
+                if window not in RANGES or source not in SOURCES:
+                    raise ValueError("invalid filter")
+                return app.token_usage(window, source)
             if path == "/api/reservations":
                 return app.budget.entries()
             if path == "/api/providers":

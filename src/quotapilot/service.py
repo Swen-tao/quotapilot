@@ -12,6 +12,7 @@ from .notifier import notify
 from .paios_contract import BudgetReservationStore, exposure, recommend_dispatch
 from .reset_radar import refresh_radar, surge_plan, upcoming
 from .storage import append, locked, read_json, write_json
+from .token_usage import TokenUsage
 
 EDITABLE = {"name", "kind", "enabled", "unit", "limit", "source", "pool", "window_hours",
             "expires_at", "renewal_at", "ttl_hours", "public_only", "non_rollover", "tasks",
@@ -146,6 +147,7 @@ class Service:
         self.state = self.data / "state.json"
         self.clock = clock
         self.budget = BudgetReservationStore(self.data, clock)
+        self._tokens = TokenUsage(self.root, self.data)
         self.defaults = {}
         for row in self.config["providers"]:
             validate(row, self.sources)
@@ -257,7 +259,16 @@ class Service:
                 self._persist(state, rows, now)
             if not radar_only:
                 self.budget.sweep_overdue()
+        if not radar_only:
+            # 用量采集有独立的锁。CLI 等待或缓存写入失败均不影响已完成的额度和雷达刷新。
+            try:
+                self._tokens.refresh(self.config.get("token_usage", {}), now, self.external)
+            except Exception:
+                pass
         return self.dashboard()
+
+    def token_usage(self, range_key="7d", source="all"):
+        return self._tokens.summary(self.config.get("token_usage", {}), self.clock(), self.external, range_key, source)
 
     def dashboard(self):
         now = self.clock()
@@ -294,6 +305,7 @@ class Service:
         ranking = ("surge_alert", "tight", "stale_unknown", "renewal_soon", "surplus", "healthy")
         status = next((s for s in ranking if any(p["status"] == s for p in pools)), "stale_unknown")
         return {"now": iso(now), "example": self.example, "external": self.external,
+                "token_usage_today": self._tokens.today(self.config.get("token_usage", {}), now, self.external),
                 "refreshed_at": state.get("refreshed_at"), "status": status,
                 "sources": {name: cfg["type"] for name, cfg in self.sources.items()},
                 "providers": [{k: v for k, v in spec.items() if k in EDITABLE or k == "id"}

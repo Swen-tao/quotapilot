@@ -8,11 +8,14 @@ let lang = localStorage.lang === 'en' ? 'en' : 'zh'
 root.dataset.theme = localStorage.theme === 'light' ? 'light' : 'dark'
 let dashboard, real, demo = false, view = 'home', filter = 'all', radarFeed = 'all', search = '', selected = '', timer
 let inFlight = 0, clockTimer, standbyOpen = false
+let tokenRange = '7d', tokenSource = 'all'
+const openVendors = new Set()
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const t = (zh, en) => lang === 'zh' ? zh : en
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
 const icons = {
+  tokens:'M3 20h18 M5 16v-5h3v5z M11 16V4h3v12z M17 16V8h3v8z',
   grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   radar:'M20.5 9a9 9 0 1 1-5.5-5.5 M17 12a5 5 0 1 1-5-5 M12 12l9-9 M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
   route:'M3 10 21 3l-7 18-3-8z M11 13 21 3',
@@ -366,6 +369,7 @@ function card(p,i) {
     <div class="readout">${gauge(p,i)}
       <div class="facts">${priceTag}${creditTag}${reset}
         <p>${pace(p)}</p>
+        ${tokenChip(p)}
         ${guardNote}
         ${p.renewal_at?`<small>${t('续费','Renewal')} · ${stamp(p.renewal_at)}</small>`:''}
         ${Number(p.held)>0?`<small>${t('在途','Held')} ${num(p.held)} ${unit(p.unit)}</small>`:''}
@@ -528,7 +532,8 @@ function render() {
   root.dataset.status = d.status
   $('#nav').innerHTML = btn('home',t('监控台','Dashboard'),'grid',view==='home'?'active':'') +
     btn('radar',t('重置雷达','Reset radar'),'radar',view==='radar'?'active':'') +
-    btn('recommend',t('调度推荐','Dispatch'),'route') + btn('digest',t('飞书晚报','Digest'),'mail')
+    btn('recommend',t('调度推荐','Dispatch'),'route') + btn('digest',t('飞书晚报','Digest'),'mail') +
+    btn('tokens',t('Token 消耗','Tokens'),'tokens',view==='tokens'?'active':'')
   $('#preferences').innerHTML =
     `<button data-action="command" class="hotkey" aria-label="${t('打开指令舱','Open commands')}">${icon('search')}<kbd>Ctrl K</kbd></button>` +
     btn('demo',demo?t('演练中','Demo on'):t('演练沙盒','Demo'),'rocket','demo-btn') +
@@ -536,15 +541,157 @@ function render() {
     btn('lang',t('EN','中文'),'globe')
   $('#alerts').innerHTML = banners()
   if (view==='home') home()
+  else if (view==='tokens') tokens()
   else radar()
   $('#footer').innerHTML = `<span>${dot}${demo?t('演练沙盒 · 仅浏览器内存','Demo · In memory only'):d.external?t('本机运行 · 外部采集已开启','Local · External sources enabled'):t('本机运行 · 离线模式','Local · Offline')}</span>
-    <span>${t('外环为剩余额度，内环光点为账期进度','Outer arc shows remaining quota · Inner marker shows elapsed time')}</span>
+    <span>${view==='tokens'?t('按北京时间统计 · UTC+8','Beijing time · UTC+8'):t('外环为剩余额度，内环光点为账期进度','Outer arc shows remaining quota · Inner marker shows elapsed time')}</span>
     <span>${t('上次刷新','Refreshed')} · ${stamp(d.refreshed_at)}</span>`
   clearInterval(clockTimer)
   tick()
   clockTimer = setInterval(tick,1000)
 }
 
+
+const tokenColors = {codex:'#42def7',antigravity:'#b592ff',grok:'#41e6b1',dsh:'#ffab64'}
+const compact = new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1})
+const tok = n => n == null ? '—' : compact.format(n)
+const tokenValue = n => `<span title="${num(n)}">${tok(n)}</span>`
+const tokenDot = id => `<i class="dot" style="color:${tokenColors[id]}"></i>`
+const tokenOrigins = () => ({desktop:t('桌面客户端','Desktop'),cli:'CLI',unknown:t('未知','Unknown')})
+
+function tokenChip(pool) {
+  const today = dashboard.token_usage_today
+  if (!today?.enabled || pool.kind!=='subscription') return ''
+  const text = `${pool.id} ${pool.name} ${pool.source||''}`.toLowerCase()
+  const family = vendorFamily(text)
+  const id = family==='deepseek' || text.includes('dsh') ? 'dsh' :
+    text.includes('agy') ? 'antigravity' : text.includes('chatgpt') ? 'codex' : family
+  if (!Object.hasOwn(tokenColors,id)) return ''
+  const value = today.by_vendor?.[id]
+  if (value == null) return ''
+  return `<button class="token-chip" data-action="tokens" data-id="${esc(id)}" title="${num(value)} tokens">
+    ${icon('tokens')}${t('今日','Today')} ${tok(value)} tok</button>`
+}
+
+function tokenKpis({totals, vendors}) {
+  const known = vendors.filter(v=>v.total!=null).length
+  const metric = (title,value,sub,symbol,color)=>`<article class="panel token-kpi" style="--accent:var(--${color})">
+    <div class="row">${title}${icon(symbol)}</div><strong>${known?value:'—'}</strong><small>${sub}</small></article>`
+  const pct = totals.cache_hit_pct == null ? '—' : num(totals.cache_hit_pct)+'%'
+  return `<div class="token-kpis">
+    ${metric(t('Token 总量','Total tokens'),tokenValue(totals.total),
+      t('缓存写入','Cache writes')+' · '+tokenValue(known?totals.cache_write:null),'stack','ice')}
+    ${metric(t('输入','Input'),tokenValue(totals.input),t('缓存命中率','Cache hit rate')+' · '+pct,'target','ion')}
+    ${metric(t('输出','Output'),tokenValue(totals.output),
+      t('其中推理','Reasoning')+' · '+tokenValue(known?totals.reasoning:null),'route','mint')}
+    ${metric(t('活跃来源','Active sources'),totals.active_vendors+' / 4',
+      t(`${known} 个来源有数据`,`${known} source${known===1?'':'s'} reporting`),'radio','gold')}
+  </div>`
+}
+
+function tokenChart({series, vendors, granularity, daily_only}) {
+  const hourly = granularity==='hour'
+  const peak = series.reduce((max,p)=>Math.max(max,p.total),0)
+  const step = 10 ** Math.floor(Math.log10(peak || 1))
+  const ceiling = Math.ceil(peak/step) * step
+  const width = 100 / (series.length||1)
+  const stride = Math.max(1, Math.ceil(series.length / (hourly?24:12)))
+  const grid = [0,1,2,3,4].map(i=>`<line x2="100%" y1="${18+45*i}" y2="${18+45*i}"/>
+    <text x="-10" y="${22+45*i}" text-anchor="end">${tok(ceiling*(4-i)/4)}</text>`).join('')
+  const bars = series.map((p,i)=>{
+    const label = hourly?p.bucket+':00':p.bucket
+    const title = [label+' · '+num(p.total),...vendors.map(v=>v.label+' '+num(p.by_vendor[v.id]))].join('\n')
+    let y = 198
+    const segments = vendors.map(v=>{
+      const n = p.by_vendor[v.id]
+      if (!n) return ''
+      const h = n / ceiling * 180
+      y -= h
+      return `<rect x="${(i+.18)*width}%" y="${y}" width="${.64*width}%" height="${h}" fill="${tokenColors[v.id]}">
+        <title>${esc(label)} · ${esc(v.label)} · ${num(n)}</title></rect>`
+    }).join('')
+    const axis = hourly?p.bucket:p.bucket.slice(5)
+    return `<g class="token-bar"><title>${esc(title)}</title>
+      <rect class="token-hit" x="${i*width}%" y="12" width="${width}%" height="186"/>${segments}
+      ${i%stride?'':`<text class="${i%(stride*3)?'token-minor':''}" x="${(i+.5)*width}%" y="221" text-anchor="middle">${esc(axis)}</text>`}
+    </g>`
+  }).join('')
+  const heading = hourly?t('每小时消耗','Hourly usage'):t('每日消耗','Daily usage')
+  const empty = daily_only?t('仅有按日归档的记录','Only daily records available'):
+    t('当前筛选条件下暂无消耗记录','No usage for these filters')
+  return `<section class="panel token-chart">
+    <div class="row"><h2>${icon('tokens')}${heading}<small>UTC+8</small></h2>
+      <div class="token-legend">${vendors.map(v=>`<span>${tokenDot(v.id)}${esc(v.label)} ${tokenValue(v.total)}</span>`).join('')}</div>
+    </div>
+    ${peak?`<div class="token-scroll"><div class="token-plot" style="min-width:${series.length*9}px">
+      <svg width="100%" height="235" role="img" aria-label="${heading}">${grid}${bars}</svg>
+    </div></div>`:`<div class="empty">${empty}</div>`}
+    ${daily_only?`<small>${t('已计入总量但缺少小时记录','Included in totals without hourly timestamps')} · ${num(daily_only)} tok</small>`:''}
+  </section>`
+}
+
+function tokenVendor(v) {
+  const statuses = {ok:t('正常','OK'),disabled:t('未启用','Disabled'),missing:t('缺失','Missing'),error:t('采集失败','Error')}
+  const cached = v.total!=null && v.status!=='ok'
+  const errors = {timeout:t('命令超时','Command timed out'),not_found:t('未找到来源','Source not found'),
+    invalid_response:t('部分记录无法解析','Could not parse records'),command_failed:t('命令执行失败','Command failed'),
+    policy_denied:t('无访问权限','Access denied'),io_error:t('读取失败','Read failed')}
+  const split = Object.entries(tokenOrigins()).map(([key,label])=>
+    `<span>${label} <b>${tokenValue(v.by_source[key])}</b></span>`).join('')
+  const cols = {input:t('输入','Input'),cached_input:t('命中缓存','Cached'),cache_write:t('缓存写入','Cache writes'),
+    output:t('输出','Output'),reasoning:t('推理','Reasoning'),total:t('总计','Total')}
+  const row = (label,values)=>`<tr><th scope="row">${esc(label)}</th>${Object.entries(cols).map(([k,name])=>
+    `<td data-label="${name}">${tokenValue(values[k])}</td>`).join('')}</tr>`
+  const table = `<div class="token-scroll"><table><thead><tr><th>${t('模型','Model')}</th>
+    ${Object.values(cols).map(label=>`<th>${label}</th>`).join('')}</tr></thead>
+    <tbody>${v.models.map(m=>row(m.model==='unknown'?t('未知模型','Unknown model'):m.model,m)).join('')}</tbody>
+    <tfoot>${row(t('合计','Total'),v)}</tfoot></table></div>`
+  return `<details class="panel token-vendor" data-vendor="${esc(v.id)}" ${openVendors.has(v.id)?'open':''}>
+    <summary><div class="token-name">${tokenDot(v.id)}<b>${esc(v.label)}</b>
+      <span class="pill ${v.status==='ok'?'mint':v.status==='error'?'tight':'stale_unknown'}">${statuses[v.status]}${cached?t(' · 缓存',' · Cached'):''}</span></div>
+      <div class="token-split">${split}</div>
+      <small>${t('更新','Updated')} · ${stamp(v.updated_at)}</small>
+      <strong>${tokenValue(v.total)}</strong>${icon('down')}</summary>
+    ${v.error?`<p class="hint">${errors[v.error]||statuses[v.status]}${cached?t('，仅显示可用记录',' · Showing available records only'):''}</p>`:''}
+    ${v.models.length?table:`<p class="hint">${v.total==null?t('暂无可用数据','No data available'):t('该时段暂无模型消耗','No model usage in this window')}</p>`}
+  </details>`
+}
+
+async function tokens() {
+  const ranges = {today:t('今日','Today'),'7d':t('近 7 天','7d'),'30d':t('近 30 天','30d'),all:t('全部','All')}
+  const origins = {all:t('全部','All'),desktop:t('桌面客户端','Desktop'),cli:'CLI'}
+  const chips = (name,choices,active,label)=>`<div class="token-filter" role="group" aria-label="${label}">
+    ${Object.entries(choices).map(([key,text])=>`<button data-action="token-${name}" data-id="${key}" aria-pressed="${key===active}">${text}</button>`).join('')}</div>`
+  $('#view').innerHTML = `<div class="row token-tools"><h1>${t('Token 消耗','Tokens')}</h1>
+    ${chips('range',ranges,tokenRange,t('时间范围','Time range'))}
+    ${chips('source',origins,tokenSource,t('使用端','Origin'))}
+    ${btn('refresh',t('刷新','Refresh'),'refresh','primary')}</div>
+    <div id="token-report" aria-busy="true"><div class="empty">${t('正在读取本地缓存…','Reading local cache…')}</div></div>`
+  const target = $('#token-report')
+  try {
+    const query = new URLSearchParams({range:tokenRange, source:tokenSource})
+    const report = demo?demoTokens(tokenRange,tokenSource):await api('token-usage?'+query)
+    if (!target.isConnected) return
+    if (!report.enabled) {
+      target.innerHTML = `<section class="panel token-notice">${icon('tokens')}
+        <h2>${t('尚未启用 Token 消耗统计','Token analytics is disabled')}</h2>
+        <p>${t('在本机配置中启用 token_usage 和对应来源，或先体验演练数据。','Enable token_usage and its sources in your local settings, or try the demo.')}</p>
+        ${btn('demo',t('体验演练','Try demo'),'rocket','secondary')}</section>`
+      return
+    }
+    target.innerHTML = `${tokenKpis(report)}${tokenChart(report)}
+      <div class="row token-breakdown"><h2>${icon('stack')}${t('来源与模型','Sources and models')}</h2>
+        <small>${t('上次采集','Last scan')} · ${stamp(report.updated_at,true)}</small></div>
+      ${report.vendors.map(tokenVendor).join('')}
+      <small>${t('输入含缓存命中，推理计入输出。未知来源仅在「全部」中显示。','Input includes cache hits. Output includes reasoning. Unknown origins appear only under All.')}</small>`
+    for (const item of target.querySelectorAll('details')) {
+      item.ontoggle = ()=>item.open?openVendors.add(item.dataset.vendor):openVendors.delete(item.dataset.vendor)
+    }
+  } catch {
+    target.innerHTML = `<div class="panel token-notice" role="alert">${t('读取用量失败','Could not load usage')}
+      ${btn('token-retry',t('重试','Retry'),'refresh','secondary')}</div>`
+  } finally { target.setAttribute('aria-busy','false') }
+}
 
 function safeLink(url, text) {
   if (url) {
@@ -652,6 +799,52 @@ function radar() {
 }
 
 let demoStart
+function demoTokens(range, source) {
+  // 各时间窗口复用同一组小时样本，首页与筛选后的模型、来源、柱形图可相互核对。
+  const examples = [
+    ['codex','Codex','GPT Codex','GPT Mini',52000],
+    ['antigravity','Antigravity','Gemini Pro','Gemini Flash',38000],
+    ['grok','Grok','Grok Build','Grok Fast',19500],
+    ['dsh','DSH','DeepSeek Chat','DeepSeek Reasoner',13000]
+  ]
+  const hourly = range==='today', days = {today:1,'7d':7,'30d':30,all:60}[range]
+  const now = bjTime(demoStart), hour = Number(now.slice(11,13))
+  const metrics = ()=>({total:0,input:0,cached_input:0,cache_write:0,output:0,reasoning:0})
+  const record = ()=>({...metrics(), by_source:{desktop:0,cli:0,unknown:0}})
+  const totals = metrics(), updated_at = new Date(demoStart).toISOString()
+  const vendors = examples.map(([id,label,a,b])=>({id,label,status:'ok',updated_at,...record(),
+    models:[a,b].map(model=>({model,...record()}))}))
+  const series = Array.from({length:hourly?24:days},(_,i)=>({
+    bucket:hourly?pad(i):bjTime(demoStart-(days-i-1)*86400000).slice(0,10),total:0,
+    by_vendor:Object.fromEntries(vendors.map(v=>[v.id,0]))
+  }))
+  for (let d=0; d<days; d++) {
+    for (let h=0; h<=(d?23:hour); h++) {
+      const point = series[hourly?h:days-d-1]
+      vendors.forEach((v,i)=>{
+        const seed = (d*41+h*19+i*23)%101
+        const origin = i===3?'unknown':seed<[59,83,36][i]?'desktop':'cli'
+        if (source!=='all' && source!==origin) return
+        const load = (h<7 ? .06 : h<10 ? .47 : h<19 ? 1 : .68) * (1+.35*Math.sin(d*2+i))
+        const total = Math.round(examples[i][4]*load*(.32+seed/80))
+        const input = Math.round(total*(.78+seed/850)), output = total-input
+        const values = {total,input,output,cached_input:Math.round(input*(.48+i*.07)),
+          cache_write:Math.round(input*.05),reasoning:Math.round(output*(.18+seed/360))}
+        for (const target of [totals,v,v.models[seed%4===1?1:0]]) {
+          for (const [key,n] of Object.entries(values)) target[key]+=n
+          if (target.by_source) target.by_source[origin]+=total
+        }
+        point.total+=total
+        point.by_vendor[v.id]+=total
+      })
+    }
+  }
+  for (const v of vendors) v.models = v.models.filter(m=>m.total)
+  totals.active_vendors = vendors.filter(v=>v.total).length
+  totals.cache_hit_pct = totals.input?Math.round(1000*totals.cached_input/totals.input)/10:null
+  return {enabled:true,updated_at,granularity:hourly?'hour':'day',series,totals,vendors}
+}
+
 function scenario() {
   const at = hrs => new Date(demoStart+hrs*3600000).toISOString()
   const money = {active:true,next_at:at(6)}
@@ -695,7 +888,9 @@ function scenario() {
     {id:'grant-card',provider:'grant',title:t('赠金使用提醒','Grant review'),at:at(11),source:'manual'},
     {id:'grok-card',provider:'grok',title:t('Grok 账期复盘','Grok review'),at:at(20),source:'manual'}
   ]
+  const usage = demoTokens('today','all')
   return {status:'surge_alert',pools,providers:pools,sources:{},refreshed_at:at(-.035),cards,external:false,
+    token_usage_today:{enabled:true,total:usage.totals.total,by_vendor:Object.fromEntries(usage.vendors.map(v=>[v.id,v.total]))},
     ledgers:{subscriptions:{count:3,unknown:0},guardrails:{count:2,unknown:0},
       balances:{count:2,unknown:0,by_kind:{api_cash:{CNY:'328.60'},expiring_grant:{CNY:'86.40'}}}},
     alerts:[{...reset,plan}],history,radar:{
@@ -964,6 +1159,9 @@ function toggleDemo() {
   demo = !demo
   if (demo) demoStart = Date.now()
   dashboard = demo ? scenario() : real
+  tokenRange = '7d'
+  tokenSource = 'all'
+  openVendors.clear()
   selected = ''
   $('#toast').hidden = true
   navigation('home')
@@ -971,6 +1169,17 @@ function toggleDemo() {
 const actions = {
   close:()=>dialog.close(), manage, digest, recommend, calibrate, edit:editor, add:()=>editor(), command,
   home:()=>navigation('home'), radar:()=>navigation('radar'), demo:toggleDemo,
+  tokens:id=>{
+    if (id) {
+      tokenRange = 'today'
+      tokenSource = 'all'
+      openVendors.add(id)
+    }
+    navigation('tokens')
+  },
+  'token-range':id=>{tokenRange=id;return tokens()},
+  'token-source':id=>{tokenSource=id;return tokens()},
+  'token-retry':()=>tokens(),
   filter:id=>{filter=id;renderPools()},
   'toggle-standby':()=>{standbyOpen=!standbyOpen;renderPools()},
   'focus-pool':id=>{
@@ -1039,6 +1248,7 @@ document.addEventListener('click',async event=>{
 function command() {
   const entries = [
     ['home',t('监控台','Dashboard'),'grid'],['radar',t('重置雷达','Reset radar'),'radar'],
+    ['tokens',t('Token 消耗','Tokens'),'tokens'],
     ['recommend',t('调度推荐','Dispatch advisor'),'route'],['digest',t('飞书晚报预览','Digest preview'),'mail'],
     ['refresh',t('刷新额度','Refresh pools'),'refresh'],['demo',demo?t('退出演练','Exit demo'):t('进入演练沙盒','Enter demo sandbox'),'rocket'],
     ['theme',t('切换深浅主题','Switch theme'),'moon'],['lang',t('切换语言 · English','Language · 中文'),'globe'],
