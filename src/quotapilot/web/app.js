@@ -7,10 +7,9 @@ const palette = $('#palette')
 let lang = localStorage.lang === 'en' ? 'en' : 'zh'
 root.dataset.theme = localStorage.theme === 'light' ? 'light' : 'dark'
 let dashboard, real, demo = false, view = 'home', filter = 'all', radarFeed = 'all', search = '', selected = '', timer
-let inFlight = 0, clockTimer, standbyOpen = false
+let inFlight = 0, clockTimer, standbyOpen = null, dispatchOpen = false, preset = 'general'
 let tokenRange = '7d', tokenSource = 'all'
 const openVendors = new Set()
-const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const t = (zh, en) => lang === 'zh' ? zh : en
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
@@ -73,12 +72,7 @@ function tick() {
   const clock = $('#clock')
   if (clock) {
     const now = bjTime(Date.now())
-    if (clock.classList.contains('clock-sub')) {
-      clock.textContent = `${now.slice(5,10).replace('-','/')} ${now.slice(11,19)} CST`
-    } else {
-      const date = now.slice(0,10).replaceAll('-','.')
-      clock.innerHTML = `<small>${date} · </small><b>${now.slice(11,19)}</b><small> CST</small>`
-    }
+    clock.textContent = now.slice(11,19)
     clock.dateTime = now.slice(0,19)+'+08:00'
   }
   for (const node of document.querySelectorAll('[data-date]')) node.textContent = duration(secondsLeft(node.dataset.date))
@@ -86,10 +80,7 @@ function tick() {
 const source = v => ({manual:t('手动校准','Manual'),assistant:t('助手汇报','Assistant'),
   manual_and_assistant:t('手动 / 助手','Manual / assistant')})[v] || esc(v)
 const dot = '<i class="dot"></i>'
-const crosshairs = '<i class="corners" aria-hidden="true"></i>'
 const poolName = id => esc(dashboard.pools.find(p=>p.id===id)?.name || id)
-const ledgers = () => [t('订阅额度','Subscriptions'),t('API 资金','API balances'),t('本地安全阀','Local limits')]
-const accents = ['ice','ion','mint']
 const clamp = n => Math.max(0,Math.min(100,n))
 function polar(r, angle, center) {
   const a = angle * Math.PI / 180
@@ -112,117 +103,169 @@ function vendorFamily(text) {
   return s
 }
 
-function upcomingRadarEvents() {
-  const list = []
-  const seen = new Set()
-  for (const ev of (dashboard.radar?.events || [])) {
-    if (!ev?.at || secondsLeft(ev.at) <= 0) continue
-    const key = ev.id || `${ev.provider}:${ev.at}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    list.push({...ev, source: ev.source || 'aihot'})
-  }
-  for (const al of (dashboard.alerts || [])) {
-    if (!al?.at || secondsLeft(al.at) <= 0 || al.source === 'window') continue
-    const key = al.id || `${al.provider}:${al.at}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    list.push(al)
-  }
-  return list.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+const presets = {
+  general:{task_type:'general',privacy:'public',estimate:0,unit:'',cash_authorized:false},
+  private:{task_type:'coding',privacy:'private',estimate:5,unit:'%',cash_authorized:false},
+  cash:{task_type:'batch',privacy:'public',estimate:0,unit:'',cash_authorized:true}
 }
-
-function radarEventsForPool(p) {
-  if (!p || p.kind === 'local_guardrail') return []
-  const fam = vendorFamily(p.id + ' ' + p.name)
-  return upcomingRadarEvents().filter(ev => {
-    if (ev.provider === p.id) return true
-    if (p.kind !== 'subscription') return false
-    const evFam = vendorFamily(ev.provider || ev.feed || ev.title)
-    return evFam && evFam === fam
-  })
-}
-
-// 三条轨道分别编码各账本的有效读数覆盖率，余额、轮次和订阅比例互不相加。
-function core(books) {
-  const rings = books.map((book,i)=>{
-    const r = 121 - 12*i
-    const ratio = book.count ? (book.count-book.unknown)/book.count : 0
-    const start = [32,156,273][i], arc = ratio * 330
-    const [x,y] = polar(r,start+arc,150)
-    return `<g class="${accents[i]}">
-      <circle cx="150" cy="150" r="${r}" opacity=".16" stroke-width="5"/>
-      <circle cx="150" cy="150" r="${r}" pathLength="360" stroke-width="${i===0?5:3.5}"
-        transform="rotate(${start-90} 150 150)" stroke-dasharray="${arc} 360" class="glow"/>
-      ${ratio?`<circle cx="${x}" cy="${y}" r="3.7" fill="white" stroke-width="2" class="glow"/>`:''}
-      <circle cx="150" cy="150" r="${r-5}" stroke-dasharray="1 4" opacity=".45"/>
-    </g>`
-  }).join('')
-  const nextAlert = upcomingRadarEvents()[0]
-  const alertLabel = nextAlert && nextAlert.source === 'manual'
-    ? t('⚡ 距重置卡到期','⚡ RESET CARD DUE')
-    : t('⚡ 距官方重置','⚡ NEXT OFFICIAL RESET')
-  const centerBody = nextAlert
-    ? `${pill(dashboard.status)}
-      <span class="core-label">${alertLabel}</span>
-      <div class="core-countdown">${countdown(nextAlert.at)}</div>
-      <span class="core-event" title="${esc(nextAlert.title)}">${esc(nextAlert.feed || poolName(nextAlert.provider))}</span>
-      <time id="clock" class="clock-sub"></time>`
-    : `${pill(dashboard.status)}
-      <span class="core-label">${t('北京时间 · CST','BEIJING TIME')}</span>
-      <time id="clock"></time>`
-  return `<section class="core panel" aria-label="${t('三本账有效读数占比','Current readings per ledger')}">
-    ${crosshairs}<div class="reticle">
-    <svg class="orbits" viewBox="0 0 300 300" aria-hidden="true" fill="none" stroke="currentColor">
-      <circle cx="150" cy="150" r="144" opacity=".18" stroke-dasharray="62 7 8 7"/>
-      <path d="${ticks(150,139,120,5)}" opacity=".62"/>
-      <path d="M0 150h25m250 0h25M150 0v25m0 250v25" stroke-width="1.5"/>
-      <circle cx="150" cy="150" r="85" opacity=".23"/>
-      ${rings}
-      <path class="orbital-spin" d="M31 79A138 138 0 0 1 103 20M269 221a138 138 0 0 1-72 59" stroke-width="2.5" opacity=".75"/>
-    </svg>
-    <div class="core-center">${centerBody}</div></div>
-    <div class="rail">${ledgers().map((name,i)=>`<span class="${accents[i]}">${dot}${name}</span>`).join('')}</div>
+const presetLabels = ()=>({general:t('通用','General'),private:t('隐私代码','Private code'),cash:t('批量+现金','Batch + cash')})
+const reason = key => t(({
+  private_data:'仅公开数据',cash_unauthorized:'未授权现金',guardrail_only:'仅安全阀',unsupported_task:'任务不匹配',
+  agy_pair_not_ready:'五小时或周额度不足、未核实',tight:'额度偏紧',stale_unknown:'未校准',unit_mismatch:'单位不同',
+  insufficient_budget:'可用量不足',surge_window:'紧急窗口',surplus:'富余',off_peak:'闲时半价',non_cash:'非现金',specialized:'任务匹配'
+})[key]||key,({
+  private_data:'Public tasks only',cash_unauthorized:'Cash not authorized',guardrail_only:'Guardrail only',
+  unsupported_task:'Task type mismatch',agy_pair_not_ready:'Both Antigravity windows must be ready',
+  tight:'Quota tight',stale_unknown:'Needs calibration',unit_mismatch:'Unit mismatch',
+  insufficient_budget:'Insufficient balance',surge_window:'Surge',off_peak:'Off-peak',non_cash:'No cash',
+  specialized:'Task fit',surplus:'Surplus'
+})[key]||key.replaceAll('_',' '))
+const scoreBar = score => `<div class="score"><i style="width:${clamp(score/1.4)}%"></i></div>`
+function advisor(result, collapsible=false) {
+  const {recommendations,blocked} = result
+  const top = recommendations[0] ? `<span class="advisor-top">${poolName(recommendations[0].id)}</span>` : ''
+  const expanded = !collapsible || dispatchOpen
+  return `<section class="triage-dispatch panel${collapsible?' collapsible':''}${expanded?' open':''}">
+    <div class="row"><h2>${icon('route')}PAIOS ${t('调度预览','Preview')}</h2>
+      ${collapsible?`<button type="button" class="link dispatch-fold" data-action="toggle-dispatch" aria-expanded="${dispatchOpen}">${top}${dispatchOpen?t('收起','Hide'):t('展开','Expand')}${icon('down')}</button>`:''}
+      <div class="presets" role="group" aria-label="${t('任务预设','Task preset')}">${Object.entries(presetLabels()).map(([id,name])=>
+        `<button data-action="preset" data-id="${id}" aria-pressed="${preset===id}">${name}</button>`).join('')}</div></div>
+    <ol class="ranking">${recommendations.slice(0,3).map((r,i)=>`<li>
+      <span class="rank">${i+1}</span><b>${poolName(r.id)}</b>${scoreBar(r.score)}<strong>${r.score}</strong>
+      <div class="reasons">${r.reasons.map(k=>`<span class="tag">${esc(reason(k))}</span>`).join('')}</div>
+    </li>`).join('')}</ol>
+    ${recommendations.length?'':`<p class="hint">${t('暂无可用池，请检查额度和任务限制。','No eligible pools. Check balances and policy.')}</p>`}
+    <div class="row dispatch-foot"><small>${t('本地预览，不占额','Local preview · No reservations')} · <span class="${blocked.length?'blocked':''}">${t(`已拦截 ${blocked.length}`,`${blocked.length} blocked`)}</span></small>
+      ${btn('recommend',t('调度问路','Dispatch'),'arrow','link')}</div>
   </section>`
 }
-
-function bookArt(i) {
-  const discs = Array.from({length:4},(_,j)=>`<g transform="translate(0 ${-j*8})">
-    <path d="M23 51v7a26 10 0 0 0 52 0v-7" fill="url(#metal1)"/>
-    <ellipse cx="49" cy="51" rx="26" ry="10" fill="url(#metal1)"/></g>`).join('')
-  const paths = [
-    [19,9,-1].map(y=>`<g transform="translate(0 ${y})"><path d="M15 33 49 15 83 33v6L49 57 15 39Z" fill="url(#metal0)"/>
-      <path d="M15 33 49 51 83 33M49 51v6M25 33l24-12 24 12-24 12Z"/></g>`).join(''),
-    discs+'<path d="m39 24 10 4 10-4m-10 4v5m-8-4h16m-16 2h16" stroke-width="1.5"/>',
-    '<path d="M49 10 76 21v18q-1 20-27 33Q23 59 22 39V21Z" fill="url(#metal2)"/><path d="M49 17 69 26v12q-1 16-20 26Q30 54 29 38V26Z"/><path d="m39 39 7 7 14-15" stroke-width="3"/>'
-  ]
-  return `<svg class="book-art" viewBox="0 0 98 86" fill="none" stroke="currentColor" aria-hidden="true">
-    <defs><linearGradient id="metal${i}" x2="1" y2="1">
-    <stop stop-color="currentColor" stop-opacity=".52"/><stop offset=".53" stop-color="currentColor" stop-opacity=".12"/>
-    <stop offset="1" stop-color="currentColor" stop-opacity=".38"/></linearGradient></defs>
-    <ellipse cx="49" cy="67" rx="44" ry="12" opacity=".4" stroke-dasharray="4 3"/>
-    <path d="M7 19h10m-5-5v10M79 60h10m-5-5v10M10 57h7M85 25v6" opacity=".65"/>
-    <g stroke-linejoin="round" class="glow">${paths[i]}</g></svg>`
+function amountLabel(value, currency, compact=false) {
+  if (value==null) return '—'
+  if (['CNY','USD'].includes(currency) && /^\d+(\.\d+)?$/.test(value)) {
+    const [whole,fraction=''] = String(value).split('.')
+    value = whole+'.'+fraction.padEnd(2,'0')
+    if (compact) return (currency==='CNY'?'¥':'$')+value
+  }
+  return `${esc(value)}${currency==='%'?'':' '}${unit(currency)}`
 }
-function summaries(books) {
-  const total = kind => Object.entries(books[1].by_kind[kind]).map(([u,n])=>`${esc(n)} ${unit(u)}`).join(' · ') || '—'
-  return books.map((b,i)=>`<section class="panel book ${accents[i]}">
-    <h2>${icon(['stack','wallet','shield'][i])}${ledgers()[i]}</h2>
-    ${i===1?`<div class="funds"><span>${t('现金','Cash')}</span> ${total('api_cash')}</div>
-      <div class="funds"><span>${t('赠金','Grants')}</span> ${total('expiring_grant')}</div>`:
-      `<div class="metric"><strong>${pad(b.count)}</strong> ${i?t('个轮次池','limits'):t('个订阅池','pools')}</div>
-      <small>${dot}${t('读数有效','Current')} ${b.count-b.unknown} / ${b.count}</small>`}
-    ${bookArt(i)}
-  </section>`).join('')
+function reading(p,compact=false) {
+  if (!p || p.status==='stale_unknown') return '—'
+  if (p.remaining_pct!=null && (p.unit==='%' || p.remaining==null)) return `${num(p.remaining_pct)}%`
+  return amountLabel(p.remaining,p.unit,compact)
+}
+function windowLabel(p) {
+  if (!p.window_hours) return kinds()[p.kind]
+  return Number(p.window_hours)===168 ? t('周额度','Weekly') : `${esc(p.window_hours)}h`
+}
+function poolActions(p) {
+  return `<div class="actions pool-actions">${p.usage_only?`<small>${t('只读','Read only')}</small>`:btn('calibrate',t('校准','Calibrate'),'','link',p.id)}
+    ${btn('edit',t('编辑','Edit'),'','link subtle',p.id)}</div>`
+}
+function summary(result) {
+  const totals = kind => Object.entries(dashboard.ledgers.balances.by_kind[kind])
+    .map(([u,n])=>amountLabel(n,u,true)).join(' · ') || '—'
+  return `<section class="summary panel">
+    ${pill(dashboard.status)}<span>${t('北京','Beijing')} <time id="clock"></time></span>
+    <span>${t('API 现金','API cash')} <b>${totals('api_cash')}</b></span>
+    <span>${t('赠金','Grants')} <b>${totals('expiring_grant')}</b></span>
+    <span>${t('首选','Top pick')} · ${presetLabels()[preset]} <strong>${result.recommendations.length?poolName(result.recommendations[0].id):'—'}</strong></span>
+    <button data-action="toggle-dispatch" class="link" aria-expanded="${dispatchOpen}">${icon('route')}${dispatchOpen?t('收起调度','Hide advisor'):t('展开调度','Show advisor')}${icon('down')}</button>
+  </section>${dispatchOpen?advisor(result):''}`
+}
+function taskButton(a,j,cls='icon-only') {
+  return btn('copy-task',t('复制派工口令','Copy task'),'copy',cls,dashboard.alerts.indexOf(a)+'-'+j)
+}
+function triage() {
+  const {pools,alerts,radar} = dashboard
+  const result = previewRanking(presets[preset])
+  const alert = alerts.find(a=>secondsLeft(a.at)>0)
+  const surge = pools.find(p=>p.status==='surge_alert')
+  const tight = pools.find(p=>p.status==='tight')
+  const upcoming = radar.events.filter(a=>secondsLeft(a.at)>0).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))
+  const outage = radar.outage
+  if (!alert && !surge && !tight && !outage && !upcoming.length) return summary(result)
+
+  const event = alert || (!surge && !tight ? upcoming[0] : null)
+  const prioritizeTight = Boolean(!outage && tight && (!alert || !alert.plan?.length))
+  const p = prioritizeTight ? tight : (event ? pools.find(p=>p.id===event.provider) : surge || tight)
+  const deadline = prioritizeTight ? p?.deadline : (event?.at || p?.deadline)
+  const blocked = !p || p.dispatch_blocked || p.status==='stale_unknown'
+  const stop = p?.status==='tight'
+  const consume = !outage && !blocked && !stop && p.surge_window && (!deadline || secondsLeft(deadline)>0)
+  const label = outage?t('服务异常，暂停派单','Outage · Pause dispatch'):blocked?t('需要校准','Verify quota'):
+    stop?t('偏紧停派','Tight · Pause dispatch'):consume?t('优先消耗','Use first'):t('核对重置预告','Check upcoming reset')
+  const title = outage ? [outage.feed,outage.status].filter(Boolean).join(' · ') || t('来源异常','Source unavailable') :
+    prioritizeTight ? p.name : (event?.title || p?.name || event?.provider)
+  const detail = outage ? t('请在雷达核对服务恢复情况。','Check service recovery in the radar.') :
+    blocked ? (p?.usage_only?t('请刷新并核实两个订阅窗口。','Refresh and verify both subscription windows.'):
+      t('缺少有效读数，请核实余量后再派单。','Check remaining quota before dispatch.')) :
+    stop ? t('为关键任务保留余量。','Save capacity for critical work.') :
+    consume ? t('重置前优先处理。','Finish priority work before the window closes.') :
+    t('请先确认适用范围与时间。','Confirm scope and time first.')
+  const tasks = consume ? alert?.plan?.slice(0,2) : null
+  return `<div class="triage">
+    <section class="panel triage-focus ${event?'surge':''} ${outage||blocked||stop?'urgent':''}">
+      <div class="row"><h2>${icon(consume?'bolt':'clock')}${label}</h2>
+        ${deadline && !outage?countdown(deadline):''}
+        ${btn('radar',t('重置雷达','Reset radar'),'arrow','link')}</div>
+      <p><strong>${esc(title)}</strong>${p && !blocked && !outage?` · ${t('剩余','Left')} <b>${reading(p,true)}</b>`:''} · ${detail}</p>
+      ${tasks?.length ? `<ol class="tasks">${tasks.map((task,j)=>`<li>
+        <span class="priority">P${esc(task.priority)}</span><span>${esc(task.title)}</span>${taskButton(alert,j,'link')}</li>`).join('')}</ol>` :
+        `<div class="actions">${!outage && p && !p.usage_only ? btn('calibrate',t('校准','Calibrate'),'target','secondary',p.id) :
+          btn('refresh',t('刷新额度','Refresh'),'refresh','secondary')}</div>`}
+    </section>${advisor(result, true)}
+  </div>`
 }
 
+// 优先保留后端计划及它的原始索引，同一事件在提醒、雷达和常规账期中只展示一次。
+function timeline() {
+  const {alerts,pools,cards,radar} = dashboard
+  const events = new Map(), deadlines = new Set()
+  for (const a of [...alerts,...cards,...radar.events]) {
+    const slot = `${a.provider}:${Date.parse(a.at)}`
+    const key = a.id || slot
+    if (!events.has(key)) events.set(key,a)
+    deadlines.add(slot)
+  }
+  for (const p of pools) {
+    if (!p.deadline || deadlines.has(`${p.id}:${Date.parse(p.deadline)}`)) continue
+    events.set(`cycle:${p.id}`,{at:p.deadline,source:'window',
+      title:p.name+' · '+(p.expires_at===p.deadline?t('到期','Expiry'):t('重置','Reset'))})
+  }
+  const items = [...events.values()].filter(a=>secondsLeft(a.at)>0 && secondsLeft(a.at)<=86400)
+    .sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))
+  return `<section class="panel timeline"><div class="row"><h2>${icon('clock')}${t('未来 24 小时','Next 24 hours')}</h2>
+    ${btn('radar',t('重置雷达','Reset radar'),'arrow','link')}</div>
+    <ol>${items.map(a=>`<li class="${a.source==='window'||a.source==='aihot'?'reset':'personal'}">
+      <time title="${stamp(a.at,true)}">${bjTime(Date.parse(a.at)).slice(11,16)}</time>
+      <span>${esc(a.title)}</span>${a.plan?.length?taskButton(a,0):''}${countdown(a.at)}
+    </li>`).join('')}</ol>${items.length?'':`<p class="hint">${t('暂无重置或到期提醒','No resets or expiries scheduled')}</p>`}</section>`
+}
 
+function selectPool(id) {
+  selected = id
+  const rows = [...document.querySelectorAll('#pools [data-pool]')]
+  const matched = rows.some(r => r.dataset.pool === id)
+  rows.forEach((row, i) => {
+    const active = row.dataset.pool === id
+    row.setAttribute('aria-current', String(active))
+    row.tabIndex = active || (!matched && i === 0) ? 0 : -1
+  })
+  chart()
+}
 function chart() {
-  const {pools, history} = dashboard
-  const p = pools.find(p=>p.id===selected) || pools.find(p=>history[p.id]?.length) || pools[0]
+  const {pools,history} = dashboard
+  const p = pools.find(pool=>pool.id===selected) ||
+    pools.find(pool=>pool.status!=='stale_unknown' && history[pool.id]?.length) ||
+    pools.find(pool=>pool.status!=='stale_unknown') || pools[0]
   selected = p?.id || ''
-  const rows = Array.isArray(history[selected]) ? history[selected] : []
-  const pct = rows.at(-1)?.remaining_pct != null
+  const panel = $('#trend')
+  if (!p) {
+    panel.innerHTML = `<p class="empty">${t('添加工具后可查看趋势','Add a tool to see its trend')}</p>`
+    return
+  }
+  const rows = (history[selected] || []).slice(-24)
+  const pct = rows.at(-1)?.remaining_pct!=null && (p.unit==='%' || rows.at(-1).remaining==null)
   const key = pct ? 'remaining_pct' : 'remaining'
   const points = rows.filter(row=>row[key]!=null)
   const values = points.map(r=>Number(r[key]))
@@ -230,30 +273,36 @@ function chart() {
   const span = dates.at(-1)-dates[0]
   const high = Math.max(...values,0), low = Math.min(...values,high)
   const margin = Math.max((high-low)*.17, pct?2:high*.02, .01)
-  const suffix = pct?'%':' '+unit(p?.unit)
-  const xy = values.map((v,i)=>[10+780*(span?(dates[i]-dates[0])/span:(i+1)/values.length),
-    84-78*(v-low+margin)/(high-low+margin*2)])
+  const currency = pct?'%':p.unit
+  const xy = values.map((v,i)=>[6+348*(span?(dates[i]-dates[0])/span:i/Math.max(1,values.length-1)),
+    103-98*(v-low+margin)/(high-low+margin*2)])
   const line = xy.map(([x,y],i)=>`${i?'L':'M'}${x} ${y}`).join(' ')
-  const labels = [...new Set([0,1,2,3,4,5].map(i=>Math.round(i*(points.length-1)/5)))].filter(i=>points[i])
-  const graph = `<svg class="wave" viewBox="0 0 800 94" preserveAspectRatio="none" role="img" aria-label="${t('剩余趋势','Remaining trend')}">
-    <defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
-    <path d="M10 8H790M10 46H790M10 84H790" stroke="currentColor" opacity=".18" stroke-dasharray="3 5"/>
-    ${points.length?`<path d="${line}V94H${xy[0][0]}Z" fill="url(#area)"/>
-      <path d="${line}" stroke="currentColor" class="glow" stroke-width="2.2" fill="none" stroke-linejoin="round"/>
-      ${xy.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${i===xy.length-1?4:2.3}" stroke="currentColor"
-        stroke-width="1.5" fill="var(--ink)" data-point="${i}" class="${i===xy.length-1?'glow':''}"/>`).join('')}`:
-      '<path d="M10 46H340l14-5 11 6 8-5 10 10 9-20 9 28 10-16 9 2H790" stroke="currentColor" opacity=".45" fill="none"/>'}
+  const axis = points.length>1 ? [0,.5,1].map(f=>`<span>${bjTime(dates[0]+f*span)
+    .slice(span>=86400000?5:11,16).replace('T',' ')}</span>`).join('') : ''
+  const graph = `<svg class="wave" viewBox="0 0 360 108" preserveAspectRatio="none" role="img" aria-label="${t('余量趋势','Remaining trend')}">
+    <defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".19"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs>
+    <path d="M6 6H354M6 38H354M6 70H354M6 102H354" stroke="var(--line)" stroke-dasharray="3 4"/>
+    ${points.length?`<path d="${line}V108H${xy[0][0]}Z" fill="url(#area)"/>
+      <path d="${line}" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" fill="none" stroke-linejoin="round"/>
+      ${xy.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${i===xy.length-1?3.6:2}" data-point="${i}"/>`).join('')}`:''}
   </svg>`
-  $('#trend').innerHTML = `<div class="row chart-head"><h2>${icon('pulse')}${t('余量趋势','Remaining trend')}</h2>
-    ${points.length?`<strong>${num(values.at(-1))}${suffix}</strong>`:''}
-    <select id="trend-pool" aria-label="${t('选择曲线','Select series')}">${pools.map(pool=>
+  const info = (label,value)=>`<div><dt>${label}</dt><dd>${value}</dd></div>`
+  panel.innerHTML = `<div class="row"><h2>${icon('pulse')}${t('余量趋势','Remaining trend')}</h2>
+    <select id="trend-pool" aria-label="${t('选择额度池','Select pool')}">${pools.map(pool=>
       `<option value="${esc(pool.id)}" ${selected===pool.id?'selected':''}>${esc(pool.name)}</option>`).join('')}</select></div>
-    <div class="plot" ${points.length?'tabindex="0"':''}>${graph}<output hidden></output>
-    ${points.length<2?`<span class="baseline">${t('采集两次后显示趋势','Two readings start a trend')}</span>`:''}</div>
-    <div class="axis">${labels.map(i=>`<span style="left:${xy[i][0]/8}%">${bjTime(dates[i]).slice(span>=86400000?5:11,16).replace('T',' ')}</span>`).join('')}</div>`
+    <div class="row chart-head"><strong>${reading(p)}</strong>${pill(p.status)}
+      <small>${points.length} ${t('个读数','samples')}</small></div>
+    <div class="plot" ${points.length?`tabindex="0" aria-label="${t('左右方向键查看读数','Explore readings with left and right arrows')}"`:''}>${graph}<output hidden></output>
+      ${points.length<2?`<span class="baseline">${t('采集两次后显示趋势','Two readings start a trend')}</span>`:''}</div>
+    <div class="axis">${axis}</div>
+    <dl class="metadata">${info(t('来源','Source'),source(p.source)||'—')}${info(t('更新于','Updated'),stamp(p.updated_at))}
+      ${info(t('今日 Token','Tokens today'),tokenChip(p)||btn('tokens',t('查看消耗','View usage'),'tokens','link'))}
+      ${info(t('在途','Held'),amountLabel(p.held,p.unit))}
+      ${info(t('续费','Renewal'),p.renewal_at?stamp(p.renewal_at,true):'—')}</dl>
+    ${p.dispatch_blocked?`<p class="warning">${esc(p.advice?.[lang])}</p>`:''}
+    <div class="row inspector-actions">${btn('matrix',t('返回矩阵','Back to pools'),'grid','link')}${poolActions(p)}</div>`
   $('#trend-pool').onchange = e => {
-    selected = e.target.value
-    chart()
+    selectPool(e.target.value)
     $('#trend-pool').focus()
   }
   if (!points.length) return
@@ -265,23 +314,44 @@ function chart() {
     index = Math.max(0,Math.min(nodes.length-1,i))
     nodes.forEach((node,j)=>node.classList.toggle('lit',index===j))
     const row = points[index]
-    tip.innerHTML = `${stamp(row.at)} · <b>${esc(row[key])}${suffix}</b>`
+    tip.innerHTML = `${stamp(row.at)} · <b>${amountLabel(row[key],currency)}</b>`
     tip.hidden = false
     const half = Math.ceil(tip.offsetWidth/2)
-    tip.style.left = `clamp(${half}px,${xy[index][0]/8}%,calc(100% - ${half}px))`
+    tip.style.left = `clamp(${half}px,${xy[index][0]/3.6}%,calc(100% - ${half}px))`
   }
-  plot.onpointermove = plot.onpointerdown = e => {
+  plot.onpointermove = e => {
     const rect = plot.getBoundingClientRect()
-    const x = (e.clientX-rect.left)*800/rect.width
+    if (rect.width <= 0) return
+    const x = (e.clientX-rect.left)*360/rect.width
     const distance = i => Math.abs(xy[i][0]-x)
     show(nodes.reduce((a,node,i)=>distance(i)<distance(a)?i:a,0))
   }
+  plot.onpointerdown = e => {
+    if (e.pointerId != null && plot.setPointerCapture) {
+      try { plot.setPointerCapture(e.pointerId) } catch {}
+    }
+    plot.onpointermove(e)
+  }
+  plot.onpointerup = e => {
+    if (e.pointerId != null && plot.hasPointerCapture?.(e.pointerId)) {
+      try { plot.releasePointerCapture(e.pointerId) } catch {}
+    }
+  }
   plot.onfocus = ()=>show(index)
-  plot.onblur = plot.onpointerleave = ()=>{tip.hidden=true; nodes[index].classList.remove('lit')}
+  plot.onblur = plot.onpointerleave = plot.onpointercancel = ()=>{tip.hidden=true; nodes[index]?.classList.remove('lit')}
   plot.onkeydown = e => {
     if (['ArrowLeft','ArrowRight'].includes(e.key)) {
       e.preventDefault()
       show(index+(e.key==='ArrowLeft'?-1:1))
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      show(0)
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      show(nodes.length-1)
+    } else if (e.key === 'Escape') {
+      tip.hidden = true
+      nodes[index]?.classList.remove('lit')
     }
   }
 }
@@ -299,247 +369,208 @@ function brandMark(text) {
   return null
 }
 
-function avatar(p) {
-  const text = `${p.name} ${p.id} ${p.source||''}`.toLowerCase()
-  const brand = brandMark(text)
-  const body = brand
-    ? `<span class="avatar" style="background:${brand.color}"><img src="${brand.src}" alt="" loading="lazy"></span>`
-    : `<span class="avatar" style="background:#52617e">${esc(p.name[0])}</span>`
-  if (p.kind === 'local_guardrail') {
-    return `<span class="avatar-wrap">${body}<span class="guard-badge" title="${t('本地自动轮次安全阀','Local guardrail')}">${icon('shield')}</span></span>`
-  }
-  return body
+const familyOf = p => {
+  const s = `${p.id} ${p.name}`.toLowerCase()
+  if ((s.includes('gemini') || s.includes('google')) && !s.includes('antigravity') && !s.includes('agy')) return 'gemini'
+  return vendorFamily(s)
 }
-
-function gauge(p,i) {
-  const standby = p.status === 'stale_unknown'
-  if (standby) return `<div class="standby"><span>${icon('radar')}</span><small>SIGNAL STANDBY</small></div>`
-  if (p.remaining_pct == null) return `<div class="balance">
-    <small>${t('可用余额','Balance')} · ${unit(p.unit)}</small><strong>${esc(p.remaining??'—')}</strong>
-    <div class="energy" title="${t('未配置额度上限','No specified limit')}"></div></div>`
-  const pct = clamp(p.remaining_pct)
-  const elapsed = clamp(p.elapsed_pct)
-  const [x,y] = polar(43, -140 + elapsed*2.8,64)
-  const [endX,endY] = polar(53, -140 + pct*2.8,64)
-  return `<div class="gauge" title="${t('已用','Used')} ${num(p.used_pct)}% · ${t('账期已过','Elapsed')} ${num(p.elapsed_pct)}%">
-    <svg viewBox="0 0 128 128" aria-hidden="true" fill="none" stroke="currentColor">
-      <defs><linearGradient id="fuel${i}" x2=".65" y2="1">
-        <stop stop-color="currentColor" stop-opacity=".54"/><stop offset=".75" stop-color="currentColor"/><stop offset="1" stop-color="var(--ink)"/>
-      </linearGradient></defs>
-      <circle cx="64" cy="64" r="53" pathLength="360" transform="rotate(130 64 64)" stroke-width="7" stroke-dasharray="280 360" stroke-linecap="round" opacity=".15"/>
-      ${pct?`<circle cx="64" cy="64" r="53" pathLength="360" transform="rotate(130 64 64)"
-        stroke-width="7" stroke="url(#fuel${i})" stroke-dasharray="${pct*2.8} 360" stroke-linecap="round" class="glow"/>
-        <circle cx="${endX}" cy="${endY}" r="2.7" fill="white" class="glow"/>`:''}
-      <path d="${ticks(64,46,56,7,280,-140)}" stroke-width="1.5" opacity=".56"/>
-      ${p.elapsed_pct!=null?`<circle cx="${x}" cy="${y}" r="3" fill="var(--ink)" class="glow"/>`:''}
-    </svg>
-    <strong>${num(Math.round(pct*10)/10)}<small>%</small></strong>
-    <span>${p.unit==='%'?t('剩余','LEFT'):`${num(p.remaining)} / ${num(p.limit)} ${unit(p.unit)}`}</span>
-  </div>`
+const familyNames = {codex:'Codex',antigravity:'Antigravity',gemini:'Gemini',grok:'Grok',claude:'Claude',deepseek:'DeepSeek'}
+const demoBrands = {
+  codex:{viewBox:'0 0 24 24',fill:'#F1F5F9',d:'M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z'},
+  grok:{viewBox:'0 0 24 24',fill:'#F1F5F9',d:'M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815'},
+  antigravity:{viewBox:'0 0 180 180',fill:'#3186FF',d:'M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z'},
+  deepseek:{viewBox:'0 0 24 24',fill:'#4D6BFE',d:'M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588z'}
+}
+function avatar(p) {
+  // 演练模式内联矢量品牌标（保持 0 网络请求），真实模式按需加载 /icons/*.svg；加载失败由捕获监听回退到矢量/字母标。
+  const family = familyOf(p)
+  const brand = !demo && brandMark(`${p.name} ${p.id} ${p.source||''}`.toLowerCase())
+  if (brand) return `<span class="avatar" style="background:${brand.color}" data-family="${esc(family)}" data-name="${esc(p.name)}"><img src="${brand.src}" alt=""></span>`
+  const glyph = demoBrands[family]
+  if (glyph) return `<span class="avatar ${family}" aria-hidden="true"><svg viewBox="${glyph.viewBox}" fill="${glyph.fill}" aria-hidden="true"><path d="${glyph.d}"/></svg></span>`
+  const mark = Array.from(String(p.name || '?'))[0] || '?'
+  return `<span class="avatar ${familyNames[family]?family:''}" aria-hidden="true">${esc(mark)}</span>`
+}
+function burnBar(p) {
+  if (p.remaining_pct==null) {
+    if (!p.off_peak) return `<small>${t('未设置总额','No limit set')}</small>`
+    return `<div class="price"><small>${p.off_peak.active?t('半价结束','Discount ends'):t('半价开始','Discount starts')}</small>
+      ${countdown(p.off_peak.next_at)}</div>`
+  }
+  const remaining = clamp(p.remaining_pct)
+  const cursor = p.elapsed_pct==null?null:clamp(100-p.elapsed_pct)
+  const title = t('剩余','Left')+` ${num(remaining)}% · `+t('剩余账期','Time left')+' '+(cursor==null?'—':num(cursor)+'%')
+  return `<div class="burn" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(remaining*10)/10}" aria-valuetext="${esc(title)}" aria-label="${esc(title)}" title="${esc(title)}">
+    <i class="fill" style="width:${remaining}%"></i>
+    ${cursor==null?'':`<i class="cursor" style="left:${cursor}%"></i>`}</div>`
 }
 function pace(p) {
-  if (p.dispatch_blocked) return esc(p.advice?.[lang])
-  if (p.status==='stale_unknown') return `${t('刷新来源或快速校准','Refresh or calibrate')} ${p.error && p.error!=='unobserved'?'· '+esc(p.error):''}`
+  if (p.dispatch_blocked) return t('双窗未就绪','Pair blocked')
   const used = p.used_pct, elapsed = p.elapsed_pct
-  if (used == null || !elapsed || !p.deadline) return esc(p.advice?.[lang] || t('按需使用','Use as needed'))
+  if (used==null || elapsed==null || !p.deadline) return p.expires_at?t('到期失效','Expires'):
+    p.kind==='api_cash'?t('按量付费','Pay as you go'):t('账期未知','Unknown cycle')
+  if (elapsed===0) return t('账期开始','Cycle started')
   const ratio = used/elapsed
   if (ratio>1.04 && elapsed<100) {
     const hours = (1-1/ratio)*secondsLeft(p.deadline)/36/(100-elapsed)
-    return t(`按当前速率预计提前 ${num(+hours.toFixed(1))}h 耗尽`,`At this pace, empty ${num(+hours.toFixed(1))}h early`)
+    return t(`预计提前 ${num(+hours.toFixed(1))}h 耗尽`,`Empty ${num(+hours.toFixed(1))}h early`)
   }
-  if (ratio<.96) return t(`按当前速率期末将富余 ${Math.round(100*(1-ratio))}%`,`Projected ${Math.round(100*(1-ratio))}% left at reset`)
-  return t('消耗节奏与账期同步','On pace with this cycle')
+  if (ratio<.96) return t(`预计富余 ${Math.round(100*(1-ratio))}%`,`${Math.round(100*(1-ratio))}% projected surplus`)
+  return t('消耗同步','On pace')
 }
-function card(p,i) {
-  const price = p.off_peak, expired = p.expires_at && p.expires_at===p.deadline
-  const rEvents = radarEventsForPool(p)
-  const rBanner = rEvents.length ? `<button type="button" class="radar-alert-strip" data-action="radar" title="${esc(rEvents[0].title)}">
-    ${icon('radio')}<span class="radar-alert-title">${t('即将重置','Reset soon')} · ${esc(rEvents[0].title)}</span>${countdown(rEvents[0].at)}</button>` : ''
-  const reset = p.deadline ? `<small>${expired?t('距离到期','Expires in'):(rEvents.length?t('常规周期重置','Regular cycle'):t('距离重置','Resets in'))}</small>${countdown(p.deadline)}` :
-    `<small>${p.status==='stale_unknown'?t('等待有效读数','Awaiting signal'):t('重置时间未知','Reset unknown')}</small>`
-  const priceTag = price ? `<div class="discount ${price.active?'offpeak':''}">
-    <b>${price.active?icon('bolt')+'50% OFF-PEAK':t('常规时段','Standard')}</b> ${countdown(price.next_at)}</div>`:''
-  const creditTag = p.reset_credits ? `<div class="credit-pill">${icon('bolt')}${t('重置卡','Reset pass')} ×${esc(p.reset_credits)}</div>` : ''
-  const guardNote = p.kind === 'local_guardrail' ? `<small class="guard-note">${t('夜间自动派单熔断上限 · 防超额护栏','Overnight auto-dispatch safety cap')}</small>` : ''
-  return `<article class="card panel ${p.status}${rEvents.length?' has-radar':''}" data-pool="${esc(p.id)}">
-    ${crosshairs}<div class="card-head">${avatar(p)}<div class="card-name">
-      <h3 title="${esc(p.name)}">${esc(p.name)}</h3>
-      <div class="caption">${kinds()[p.kind]}${p.window_hours?' · '+esc(p.window_hours)+'h':''}</div></div>
-      ${pill(p.status)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
-    ${rBanner}
-    <div class="readout">${gauge(p,i)}
-      <div class="facts">${priceTag}${creditTag}${reset}
-        <p>${pace(p)}</p>
-        ${tokenChip(p)}
-        ${guardNote}
-        ${p.renewal_at?`<small>${t('续费','Renewal')} · ${stamp(p.renewal_at)}</small>`:''}
-        ${Number(p.held)>0?`<small>${t('在途','Held')} ${num(p.held)} ${unit(p.unit)}</small>`:''}
-        ${p.remaining_pct!=null && p.unit!=='%' && p.unit!=='rounds'?`<b>${esc(p.remaining)} ${unit(p.unit)}</b>`:''}
-      </div></div>
-    <div class="card-foot"><span title="${stamp(p.updated_at,true)}">${dot}${source(p.source)} · ${stamp(p.updated_at)}</span>
-      ${p.usage_only?t('只读查询','Read only'):btn('calibrate',t('校准','Calibrate'),'target','link',p.id)}</div>
-  </article>`
+function rowStart(p,classes='') {
+  const active = p.id === selected
+  return `<article class="card pool-row ${classes}${esc(p.status)}" data-pool="${esc(p.id)}"
+    tabindex="${active?0:-1}" aria-label="${esc(p.name)} · ${t('查看趋势','View trend')}" aria-current="${active}">`
 }
-
-function guardStrip(p) {
-  const pct = p.remaining_pct != null ? clamp(p.remaining_pct) : 0
-  return `<article class="guard-strip panel ${p.status}" data-pool="${esc(p.id)}">
-    ${avatar(p)}
-    <div class="guard-main">
-      <div class="guard-top">
-        <strong title="${esc(p.name)}">${esc(p.name)}</strong>
-        <span class="guard-val">${num(p.remaining)} / ${num(p.limit)} ${unit(p.unit)}</span>
-      </div>
-      <div class="meter-track"><i class="meter-fill" style="width:${pct}%"></i></div>
-      <div class="guard-meta">
-        <span>${t('夜间自动派单熔断上限','Overnight safety cap')}</span>
-        ${p.deadline ? `<span>${t('重置','Reset')} ${countdown(p.deadline)}</span>` : ''}
-      </div>
-    </div>
-    <div class="guard-ops">${btn('calibrate',t('校准','Calibrate'),'target','link',p.id)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
-  </article>`
+function identity(p) {
+  return `<div class="identity">${avatar(p)}<div><h3>${esc(p.name)}</h3>
+    <div class="caption">${windowLabel(p)} ${pill(p.status)}${p.dispatch_blocked?`<span class="blocked">${t('停派','Blocked')}</span>`:''}</div></div></div>`
 }
-
+function poolRow(p) {
+  const reminder = !p.deadline && dashboard.alerts.find(a=>a.provider===p.id && secondsLeft(a.at)>0)
+  const deadline = p.deadline || reminder?.at
+  const timing = reminder ? t('重置提醒','Reset reminder') : pace(p)
+  const offPeak = p.off_peak?.active ? `<span class="offpeak">${icon('bolt')}${t('闲时半价 50%','50% off-peak')}</span>` : ''
+  const pass = p.reset_credits?`<small class="credit">${t('重置卡','Reset pass')} ×${esc(p.reset_credits)}</small>`:''
+  const priceChange = p.off_peak && p.remaining_pct!=null ? `<small>${p.off_peak.active?t('半价结束','Ends'):t('半价开始','Starts')} ${countdown(p.off_peak.next_at)}</small>`:''
+  return `${rowStart(p)}${identity(p)}
+    <div class="burn-cell">${burnBar(p)}${priceChange}</div>
+    <div class="value"><strong>${reading(p,true)}</strong>${offPeak}${pass}</div>
+    <div class="cycle">${deadline?countdown(deadline):'—'}<small>${timing}</small></div>
+    ${poolActions(p)}</article>`
+}
+function guardRow(p) {
+  return `${rowStart(p,'guard ')}${identity(p)}
+    <div class="value"><strong>${num(p.remaining)} / ${num(p.limit)}</strong> ${unit(p.unit)}</div>
+    ${burnBar(p)}${p.deadline?countdown(p.deadline):''}${poolActions(p)}</article>`
+}
 function standbyRow(p) {
+  const errors = {outdated:t('读数已过期','Outdated reading'),expired:t('账期已结束','Window ended'),
+    missing_measurement:t('缺少有效读数','Reading missing'),timeout:t('采集超时','Timed out')}
   const hint = p.usage_only ? (p.error==='agy_disabled' ? t('未开启只读查询','Read-only query disabled') :
     t('请检查 agy 登录状态并刷新','Check agy sign-in and refresh')) :
-    (p.error && p.error!=='unobserved' ? esc(p.error) : t('暂无读数，点击右侧快速校准','No reading yet'))
-  return `<article class="standby-row panel stale_unknown" data-pool="${esc(p.id)}">
-    ${avatar(p)}
-    <div class="standby-info">
-      <strong title="${esc(p.name)}">${esc(p.name)}</strong>
-      <small>${kinds()[p.kind]} · ${hint}</small>
-    </div>
-    <div class="standby-ops">${p.usage_only?'':btn('calibrate',t('立即校准','Calibrate'),'target','secondary',p.id)}${btn('edit',t('编辑工具','Edit tool'),'more','icon-only',p.id)}</div>
-  </article>`
+    (p.error && p.error!=='unobserved' ? errors[p.error] || esc(p.error) : t('暂无有效读数','No reading yet'))
+  return `${rowStart(p,'standby ')}${identity(p)}<small>${hint}</small>${poolActions(p)}</article>`
 }
-
-function glanceBar(data) {
-  const items = data.filter(p => p.status !== 'stale_unknown' && p.kind !== 'local_guardrail')
-  if (!items.length) return ''
-  const ordered = [
-    ...items.filter(p => p.kind === 'subscription'),
-    ...items.filter(p => p.kind !== 'subscription'),
-  ]
-  const chips = ordered.map(p => {
-    const hasRadar = radarEventsForPool(p).length > 0
-    const isPct = p.remaining_pct != null
-    const pct = isPct ? clamp(p.remaining_pct) : (Number(p.remaining) > 0 ? 100 : 8)
-    const val = isPct
-      ? `${num(Math.round(pct * 10) / 10)}%`
-      : (p.unit === 'CNY' ? `¥${esc(p.remaining)}` : p.unit === 'USD' ? `$${esc(p.remaining)}` : `${esc(p.remaining)} ${unit(p.unit)}`)
-    return `<button type="button" class="glance-item ${p.status}${hasRadar?' has-radar':''}" data-action="focus-pool" data-id="${esc(p.id)}" title="${esc(p.name)}">
-      <div class="glance-top">
-        <span class="glance-head">${avatar(p)}<span class="glance-name">${esc(p.name)}</span>${hasRadar?`<span class="glance-bolt" title="${t('官方即将重置','Upcoming official reset')}">${icon('bolt')}</span>`:''}</span>
-        <strong class="glance-val">${val}</strong>
-      </div>
-      <div class="meter-track"><i class="meter-fill" style="width:${pct}%"></i></div>
-    </button>`
-  }).join('')
-  return `<section class="glance-bar panel" aria-label="${t('主力 AI 剩余额度速览','Active AI quota at a glance')}">
-    <div class="glance-title">${icon('pulse')}<span>${t('一眼速览 · 各家 AI 剩余额度','AT A GLANCE · ACTIVE AI QUOTA')}</span>
-      <small>${t('点击任意平台直达卡片','Click any item to jump to card')}</small></div>
-    <div class="glance-grid">${chips}</div>
-  </section>`
+function matchesFilter(p,key) {
+  if (key==='attention') return ['tight','surge_alert','renewal_soon','stale_unknown'].includes(p.status) || p.dispatch_blocked
+  return key==='all' || key===p.kind
 }
-
 function renderPools() {
   const data = dashboard.pools
-  $('#filters').innerHTML = Object.entries({all:t('全部','All'),...kinds()}).map(([key,name]) =>
-    `<button data-action="filter" data-id="${key}" class="${filter===key?'active':''}">${name}<span>${data.filter(p=>key==='all'||p.kind===key).length}</span></button>`).join('')
-  const pools = data.filter(p=>(filter==='all'||p.kind===filter) && p.name.toLowerCase().includes(search.toLowerCase()))
-  const container = $('#pools')
-  if (!pools.length) {
-    container.innerHTML = `<div class="empty">${t('没有符合条件的额度池','No matching pools')}</div>`
-    return
+  const choices = {all:t('全部','All'),attention:t('需关注','Attention'),...kinds()}
+  $('#filters').innerHTML = Object.entries(choices).map(([key,name]) =>
+    `<button data-action="filter" data-id="${key}" aria-pressed="${filter===key}">${name}<span>${data.filter(p=>matchesFilter(p,key)).length}</span></button>`).join('')
+  const term = search.trim().toLowerCase()
+  const pools = data.filter(p=>matchesFilter(p,filter) && `${p.name} ${p.id}`.toLowerCase().includes(term))
+  if (pools.length && !pools.some(p=>p.id===selected)) {
+    selected = (pools.find(p=>p.status!=='stale_unknown') || pools[0]).id
+    chart()
   }
-  const isUnobserved = p => p.status === 'stale_unknown' && (!p.updated_at || p.error === 'unobserved')
-  const activeSubs = pools.filter(p => p.kind === 'subscription' && !isUnobserved(p))
-    .sort((a, b) => vendorFamily(a.id).localeCompare(vendorFamily(b.id)) || (a.window_hours || 999) - (b.window_hours || 999))
-  const activeFunds = pools.filter(p => (p.kind === 'api_cash' || p.kind === 'expiring_grant') && !isUnobserved(p))
-  const activeGuards = pools.filter(p => p.kind === 'local_guardrail' && !isUnobserved(p))
-  const standby = pools.filter(isUnobserved)
-
+  const active = pools.filter(p=>p.status!=='stale_unknown')
+  const standby = pools.filter(p=>p.status==='stale_unknown')
+  const vendors = new Map()
+  for (const p of active.filter(p=>p.kind==='subscription')) {
+    const family = familyOf(p)
+    if (!vendors.has(family)) vendors.set(family,[])
+    vendors.get(family).push(p)
+  }
+  const funds = active.filter(p=>['api_cash','expiring_grant'].includes(p.kind))
+  const guards = active.filter(p=>p.kind==='local_guardrail')
   const parts = []
-  if (filter === 'all' && !search) {
-    parts.push(glanceBar(data))
+  for (const [family,group] of vendors) {
+    group.sort((a,b)=>(a.window_hours||Infinity)-(b.window_hours||Infinity))
+    parts.push(`<section class="group">
+      <h2>${esc(familyNames[family]||group[0].name)}<small>${kinds().subscription}</small></h2>
+      ${group.map(poolRow).join('')}</section>`)
   }
-  if (activeSubs.length) {
-    parts.push(`<div class="lane">
-      <div class="lane-head"><h2>${icon('stack')}${t('核心 AI 订阅额度','Core AI Subscriptions')}</h2><span class="lane-count">${activeSubs.length}</span></div>
-      <div class="grid grid-2">${activeSubs.map((p, i) => card(p, i)).join('')}</div>
-    </div>`)
-  }
-  if (activeFunds.length) {
-    parts.push(`<div class="lane">
-      <div class="lane-head"><h2>${icon('wallet')}${t('API 现金与赠额','API Balances & Grants')}</h2><span class="lane-count">${activeFunds.length}</span></div>
-      <div class="grid grid-2">${activeFunds.map((p, i) => card(p, 100 + i)).join('')}</div>
-    </div>`)
-  }
-  if (activeGuards.length) {
-    parts.push(`<div class="lane">
-      <div class="lane-head"><h2>${icon('shield')}${t('本地自动轮次安全阀','Local Auto-Dispatch Guardrails')}</h2><span class="lane-count">${activeGuards.length}</span></div>
-      <div class="guard-grid">${activeGuards.map(guardStrip).join('')}</div>
-    </div>`)
-  }
+  if (funds.length) parts.push(`<section class="group"><h2>${icon('wallet')}${t('API 资金与赠金','API cash and grants')}</h2>
+    ${funds.map(poolRow).join('')}</section>`)
+  if (guards.length) parts.push(`<section class="group"><h2>${icon('shield')}${kinds().local_guardrail}</h2>
+    <div class="guards">${guards.map(guardRow).join('')}</div></section>`)
   if (standby.length) {
-    const forceOpen = standbyOpen || (filter !== 'all' && !activeSubs.length && !activeFunds.length && !activeGuards.length) || Boolean(search)
-    const namesPreview = standby.map(p => esc(p.name)).join(' · ')
-    parts.push(`<div class="lane standby-lane">
-      <button type="button" class="standby-toggle panel" data-action="toggle-standby" aria-expanded="${forceOpen}">
-        ${icon('radio')}<strong>${t('待校准项目','Unconfigured / Standby')} (${standby.length})</strong>
-        <span class="standby-preview">${namesPreview}</span>
-        <span class="standby-caret">${forceOpen ? t('收起','Collapse') : t('展开校准','Expand')} ${icon('down')}</span>
-      </button>
-      ${forceOpen ? `<div class="standby-list">${standby.map(standbyRow).join('')}</div>` : ''}
-    </div>`)
+    const open = standbyOpen ?? (!active.length || filter==='attention' || Boolean(term))
+    parts.push(`<section class="group standby-group">
+      <button class="standby-toggle" data-action="toggle-standby" aria-expanded="${open}">
+        ${icon('down')}${t('待校准','Unknown')} · ${standby.length}
+        <span>${open?t('收起','Collapse'):t('展开','Expand')}</span></button>
+      ${open?standby.map(standbyRow).join(''):''}</section>`)
   }
-  container.innerHTML = parts.join('')
+  $('#pools').innerHTML = parts.join('') || `<div class="empty">${t('没有符合条件的额度池','No matching pools')}</div>`
+  const visibleRows = [...$('#pools').querySelectorAll('[data-pool]')]
+  if (visibleRows.length && !visibleRows.some(r => r.tabIndex === 0)) visibleRows[0].tabIndex = 0
 }
-
 function home() {
-  const {subscriptions,balances,guardrails} = dashboard.ledgers
-  const books = [subscriptions,balances,guardrails]
-  $('#view').innerHTML = `<div class="deck">${core(books)}
-    ${summaries(books)}<section class="panel ice" id="trend"></section></div>
-    <section class="tools">
-      <div class="row heading"><h1>${t('额度池','Quota pools')}</h1><span class="eyebrow">TELEMETRY</span>
-        <div class="actions">${btn('report',t('助手汇报','Import'),'upload','secondary')}
-          ${btn('add',t('新增工具','Add tool'),'plus','secondary')}
-          ${btn('refresh',t('刷新额度','Refresh'),'refresh','primary')}</div></div>
-      <div class="row toolbar"><div id="filters"></div>
-        <div id="search"><label>${icon('search')}<input type="search" id="query" placeholder="${t('搜索工具','Search pools')}" value="${esc(search)}"></label>
-        ${btn('manage',t('管理','Manage'),'settings','secondary')}</div></div>
-    </section><section class="lanes" id="pools"></section>`
-  $('#query').oninput = e => {search=e.target.value; renderPools()}
+  const legend = t('条=余量 · 竖标=剩余账期','Bar = quota left · Line = time left')
+  $('#view').innerHTML = `<div id="triage">${triage()}</div>
+    <div class="workspace">
+      <section class="matrix panel">
+        <div class="tools">
+          <div class="row heading"><h1>${t('额度矩阵','Quota matrix')}</h1><span class="legend">${legend}</span>
+            <div class="actions">${btn('refresh',t('刷新额度','Refresh'),'refresh','primary')}
+              ${btn('report',t('助手汇报','Import'),'upload','secondary')}
+              ${btn('add',t('新增工具','Add tool'),'plus','secondary')}
+              ${btn('manage',t('管理','Manage'),'settings','secondary')}</div></div>
+          <div class="row toolbar"><div id="filters" role="group" aria-label="${t('筛选额度池','Filter pools')}"></div>
+            <label class="search">${icon('search')}<input type="search" id="query" aria-label="${t('搜索工具','Search pools')}" placeholder="${t('搜索工具','Search pools')}" value="${esc(search)}"></label></div>
+        </div>
+        <div id="pools"></div>
+      </section>
+      <aside class="inspector"><section class="panel" id="trend" tabindex="-1"></section>${timeline()}</aside>
+    </div>`
+  $('#query').oninput = e => { search=e.target.value; standbyOpen=null; renderPools() }
+  const inspect = row=>{
+    selectPool(row.dataset.pool)
+    if (matchMedia('(max-width: 1080px)').matches) {
+      $('#trend').focus({preventScroll:true})
+      $('#trend').scrollIntoView({block:'start'})
+    }
+  }
+  $('#pools').onclick = e=>{
+    const row = e.target.closest('[data-pool]')
+    if (row && !e.target.closest('button')) inspect(row)
+  }
+  $('#pools').onkeydown = e=>{
+    if (!e.target.matches('[data-pool]')) return
+    if (['Enter',' '].includes(e.key)) {
+      e.preventDefault()
+      inspect(e.target)
+    } else if (['ArrowDown','ArrowUp','Home','End'].includes(e.key)) {
+      e.preventDefault()
+      const rows = [...$('#pools').querySelectorAll('[data-pool]')]
+      const cur = rows.indexOf(e.target)
+      if (cur < 0 || !rows.length) return
+      const next = e.key==='Home' ? 0 : e.key==='End' ? rows.length-1 :
+        (cur + (e.key==='ArrowDown' ? 1 : -1) + rows.length) % rows.length
+      rows[next].focus()
+      selectPool(rows[next].dataset.pool)
+    }
+  }
   chart()
   renderPools()
 }
+
 function banners() {
-  const d = dashboard
-  const radarUp = upcomingRadarEvents()
-  const alertList = radarUp.length ? radarUp : (d.alerts || [])
-  const surgeBanner = alertList.length ? `<div class="surge">${icon('bolt')}<strong>SURGE OVERDRIVE</strong>
-    <div class="surge-chips">${alertList.slice(0, 4).map(a => `<span class="surge-chip"><b>${esc(a.feed || poolName(a.provider))}</b> · ${esc(a.title)} ${countdown(a.at)}</span>`).join('')}</div>
-    ${btn('radar',t('重置雷达','Reset radar')+' ('+alertList.length+')','arrow')}</div>` : ''
-  return (demo?`<div class="sandbox">${icon('rocket')}<strong>DEMO SANDBOX</strong>
-    <span>· ${t('演练数据，不影响真实账本','Simulated data. Your ledgers stay untouched.')}</span>
-    ${btn('demo',t('退出演练','Exit demo'),'close')}</div>`:'')+
-    surgeBanner +
-    (!demo && view==='home' && d.pools.every(p=>p.status==='stale_unknown')?`<div class="welcome">
-      ${icon('radio')}<span>${t('暂无有效读数。校准一个工具，或用演练数据探索驾驶舱。','Calibrate a pool or explore the cockpit with sample data.')}</span>
-      ${btn('demo',t('一键体验','Try demo'),'rocket','secondary')}</div>`:'')
+  if (demo) return `<div class="sandbox">${icon('shield')}<strong>${t('演练沙盒','Demo sandbox')}</strong>
+    <span>${t('仅使用内存数据，已暂停本页同步。','Simulated data · Page sync paused.')}</span>
+    ${btn('demo',t('退出演练','Exit demo'),'close','link')}</div>`
+  if (view==='home' && dashboard.pools.every(p=>p.status==='stale_unknown')) return `<div class="welcome">
+    ${icon('radio')}<span>${t('暂无有效读数。校准一个工具，或先用演练数据体验。','No readings yet. Calibrate a pool or explore sample data.')}</span>
+    ${btn('demo',t('进入演练','Try demo'),'arrow','link')}</div>`
+  return ''
 }
 function render() {
   const d = dashboard
   root.lang = lang === 'zh' ? 'zh-CN':'en'
   root.dataset.status = d.status
-  $('#nav').innerHTML = btn('home',t('监控台','Dashboard'),'grid',view==='home'?'active':'') +
-    btn('radar',t('重置雷达','Reset radar'),'radar',view==='radar'?'active':'') +
-    btn('recommend',t('调度推荐','Dispatch'),'route') + btn('digest',t('飞书晚报','Digest'),'mail') +
-    btn('tokens',t('Token 消耗','Tokens'),'tokens',view==='tokens'?'active':'')
-  $('#preferences').innerHTML =
-    `<button data-action="command" class="hotkey" aria-label="${t('打开指令舱','Open commands')}">${icon('search')}<kbd>Ctrl K</kbd></button>` +
+  $('#nav').setAttribute('aria-label',t('视图','Views'))
+  $('#nav').innerHTML = btn('home',t('配额台','Dashboard'),'grid') + btn('radar',t('重置雷达','Reset radar'),'radar') +
+    btn('tokens',t('Token 消耗','Tokens'),'tokens')
+  $(`#nav [data-action="${view}"]`).setAttribute('aria-current','page')
+  $('#preferences').setAttribute('aria-label',t('工具','Tools'))
+  $('#preferences').innerHTML = btn('recommend',t('调度问路','Dispatch'),'route') + btn('digest',t('飞书晚报','Digest'),'mail') +
+    `<button data-action="command" class="hotkey" aria-label="${t('打开指令面板','Open commands')}">${icon('search')}<kbd>Ctrl K</kbd></button>` +
     btn('demo',demo?t('演练中','Demo on'):t('演练沙盒','Demo'),'rocket','demo-btn') +
     btn('theme',t('切换主题','Switch theme'),root.dataset.theme==='dark'?'sun':'moon','icon-only') +
     btn('lang',t('EN','中文'),'globe')
@@ -548,15 +579,14 @@ function render() {
   else if (view==='tokens') tokens()
   else radar()
   $('#footer').innerHTML = `<span>${dot}${demo?t('演练沙盒 · 仅浏览器内存','Demo · In memory only'):d.external?t('本机运行 · 外部采集已开启','Local · External sources enabled'):d.allow_agy_usage?t('本机运行 · 仅查询 Antigravity','Local · Antigravity only'):t('本机运行 · 离线模式','Local · Offline')}</span>
-    <span>${view==='tokens'?t('按北京时间统计 · UTC+8','Beijing time · UTC+8'):t('外环为剩余额度，内环光点为账期进度','Outer arc shows remaining quota · Inner marker shows elapsed time')}</span>
+    <span>${t('北京时间','Beijing time')} · UTC+8</span>
     <span>${t('上次刷新','Refreshed')} · ${stamp(d.refreshed_at)}</span>`
   clearInterval(clockTimer)
   tick()
   clockTimer = setInterval(tick,1000)
 }
 
-
-const tokenColors = {codex:'#42def7',antigravity:'#b592ff',grok:'#41e6b1',dsh:'#ffab64'}
+const tokenColors = {codex:'var(--blue)',antigravity:'var(--indigo)',grok:'var(--teal)',dsh:'var(--amber)'}
 const compact = new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1})
 const tok = n => n == null ? '—' : compact.format(n)
 const tokenValue = n => `<span title="${num(n)}">${tok(n)}</span>`
@@ -565,7 +595,7 @@ const tokenOrigins = () => ({desktop:t('桌面客户端','Desktop'),cli:'CLI',un
 
 function tokenChip(pool) {
   const today = dashboard.token_usage_today
-  if (!today?.enabled || pool.kind!=='subscription') return ''
+  if (!today?.enabled || pool.kind==='local_guardrail') return ''
   const text = `${pool.id} ${pool.name} ${pool.source||''}`.toLowerCase()
   const family = vendorFamily(text)
   const id = family==='deepseek' || text.includes('dsh') ? 'dsh' :
@@ -574,7 +604,7 @@ function tokenChip(pool) {
   const value = today.by_vendor?.[id]
   if (value == null) return ''
   return `<button class="token-chip" data-action="tokens" data-id="${esc(id)}" title="${num(value)} tokens">
-    ${icon('tokens')}${t('今日','Today')} ${tok(value)} tok</button>`
+    ${icon('tokens')}${tok(value)} tok</button>`
 }
 
 function tokenKpis({totals, vendors}) {
@@ -584,12 +614,12 @@ function tokenKpis({totals, vendors}) {
   const pct = totals.cache_hit_pct == null ? '—' : num(totals.cache_hit_pct)+'%'
   return `<div class="token-kpis">
     ${metric(t('Token 总量','Total tokens'),tokenValue(totals.total),
-      t('缓存写入','Cache writes')+' · '+tokenValue(known?totals.cache_write:null),'stack','ice')}
-    ${metric(t('输入','Input'),tokenValue(totals.input),t('缓存命中率','Cache hit rate')+' · '+pct,'target','ion')}
+      t('缓存写入','Cache writes')+' · '+tokenValue(known?totals.cache_write:null),'stack','blue')}
+    ${metric(t('输入','Input'),tokenValue(totals.input),t('缓存命中率','Cache hit rate')+' · '+pct,'target','indigo')}
     ${metric(t('输出','Output'),tokenValue(totals.output),
-      t('其中推理','Reasoning')+' · '+tokenValue(known?totals.reasoning:null),'route','mint')}
+      t('其中推理','Reasoning')+' · '+tokenValue(known?totals.reasoning:null),'route','teal')}
     ${metric(t('活跃来源','Active sources'),totals.active_vendors+' / 4',
-      t(`${known} 个来源有数据`,`${known} source${known===1?'':'s'} reporting`),'radio','gold')}
+      t(`${known} 个来源有数据`,`${known} source${known===1?'':'s'} reporting`),'radio','amber')}
   </div>`
 }
 
@@ -652,7 +682,7 @@ function tokenVendor(v) {
     <tfoot>${row(t('合计','Total'),v)}</tfoot></table></div>`
   return `<details class="panel token-vendor" data-vendor="${esc(v.id)}" ${openVendors.has(v.id)?'open':''}>
     <summary><div class="token-name">${tokenDot(v.id)}<b>${esc(v.label)}</b>
-      <span class="pill ${v.status==='ok'?'mint':v.status==='error'?'tight':'stale_unknown'}">${statuses[v.status]}${cached?t(' · 缓存',' · Cached'):''}</span></div>
+      <span class="pill ${v.status==='ok'?'healthy':v.status==='error'?'tight':'stale_unknown'}">${statuses[v.status]}${cached?t(' · 缓存',' · Cached'):''}</span></div>
       <div class="token-split">${split}</div>
       <small>${t('更新','Updated')} · ${stamp(v.updated_at)}</small>
       <strong>${tokenValue(v.total)}</strong>${icon('down')}</summary>
@@ -714,24 +744,17 @@ function sonar(contacts) {
   const points = contacts.map((item,i)=>{
     const h = secondsLeft(item.at)/3600
     const [x,y] = polar(h*6.5,58+i*137.5,180)
-    return `<g tabindex="0" role="button" class="contact ${h<=6?'surge_alert':item.source==='aihot'?'ice':'ion'}"
+    return `<g tabindex="0" role="button" class="contact ${h<=6?'surge_alert':item.source==='aihot'?'public':'personal'}"
         data-contact="${i}" aria-label="${esc(item.title)} ${stamp(item.at)}" transform="translate(${x} ${y})">
       <circle r="15" fill="transparent" stroke="none"/><circle r="10" class="ping" fill="none"/>
-      <circle r="4.2" fill="currentColor" class="glow"/><circle r="1.6" fill="white" stroke="none"/>
+      <circle r="5" fill="currentColor" stroke="var(--surface)" stroke-width="1.5"/>
     </g>`
   }).join('')
   return `<div class="sonar"><svg viewBox="0 0 360 360" fill="none" stroke="currentColor">
-    <defs><linearGradient id="sweep" x1="0" x2=".91" y1="0" y2=".1">
-      <stop stop-color="currentColor" stop-opacity="0"/><stop offset="1" stop-color="currentColor" stop-opacity=".42"/>
-    </linearGradient></defs>
     <g class="range">${rings}
-      <path d="M0 180H360M180 0V360M70 70L290 290M70 290L290 70" stroke-dasharray="3 5"/>
-      <path d="${ticks(180,169,120,5)}"/>
-      <circle cx="180" cy="180" r="175" stroke-dasharray="100 8 2 8"/>
-    </g>
-    <g class="scan"><path d="M180 180 48 97A156 156 0 0 1 180 24Z" fill="url(#sweep)" stroke="none"/>
-      <path d="M180 180V24" class="glow" stroke-width="2"/></g>
-    <circle cx="180" cy="180" r="3" fill="currentColor"/>${points}
+      <path d="M24 180H336M180 24V336M70 70L290 290M70 290L290 70" stroke-dasharray="3 5"/>
+      <path d="${ticks(180,167,48,4)}"/>
+    </g><circle cx="180" cy="180" r="3" fill="currentColor"/>${points}
   </svg></div>`
 }
 function radar() {
@@ -768,18 +791,18 @@ function radar() {
   const signals = r.signals.filter(matchFeed).slice(0, activeFeed==='all'?6:4).map(row=>`<div class="entry"><small>${row.feed?`<span class="feed-tag">${esc(row.feed)}</span> `:''}${esc(row.author)} · ${stamp(row.published_at)}</small>
     <p>${safeLink(row.url,row.text)}</p></div>`).join('')
   $('#view').innerHTML = `<div class="row heading"><h1>${t('重置雷达','Reset radar')}</h1>
-    <span class="eyebrow">RESET RADAR</span><div class="actions">
+    <div class="actions">
     ${btn('add-card',t('登记重置卡','Add reset card'),'plus','secondary')}
     ${btn('refresh',t('刷新','Refresh'),'refresh','primary')}</div></div>
     <div class="radar-grid">
-      <section class="panel scope ice">${crosshairs}
-        <div class="row"><h2>${icon('radar')}${t('24 小时扫描','24-hour sweep')}</h2><small>${pad(contacts.length)} ${t('个信号','signals')}</small></div>
+      <section class="panel scope">
+        <div class="row"><h2>${icon('radar')}${t('未来 24 小时','Next 24 hours')}</h2><small>${pad(contacts.length)} ${t('个信号','signals')}</small></div>
         ${sonar(contacts)}<div id="contact-info" aria-live="polite"></div>
       </section>
-      <section class="panel plan surge_alert"><h2>${icon('bolt')}${t('紧急冲刺清单','Surge plan')}</h2>
+      <section class="panel plan ${alerts.length?'surge':''}"><h2>${icon('bolt')}${t('优先任务','Priority tasks')}</h2>
         ${plans||`<p class="hint">${t('暂无紧急窗口','No urgent windows')}</p>`}</section>
-      <section class="panel intel mint"><h2>${icon('pulse')}AIHOT · ${t('监控心跳','Monitor')}</h2>
-        <div class="heartbeat ${!fresh||r.outage?'warning':''}">${dot}<b>${esc(r.error||(!fresh?t('信号待机','Standby'):m?.status||t('已更新','Updated')))}</b>
+      <section class="panel intel"><h2>${icon('pulse')}AIHOT · ${t('来源状态','Monitor')}</h2>
+        <div class="heartbeat ${!fresh||r.outage?'warning':''}">${dot}<b>${esc(r.error||(!fresh?t('待校准','Unknown'):m?.status||t('已更新','Updated')))}</b>
           <span>${t('核验','Verified')} ${stamp(m?.last_verified_at||r.updated_at)}</span></div>
         ${feedPills}
         <div class="row"><span>${t('待确认','Pending')} <b>${m?.pending_count??'—'}</b></span>
@@ -787,7 +810,7 @@ function radar() {
         ${r.outage?`<p class="warning">${t('服务异常','Outage')}${r.outage.feed?` (${esc(r.outage.feed)})`:''} · ${esc(r.outage.status)} ${stamp(r.outage.started_at)}</p>`:''}
         <h2>${icon('radio')}${t('近期重置','Recent resets')}</h2>${recent||missing}
         <h2>${icon('globe')}${t('官方动态','Official signals')}</h2>${signals||missing}</section>
-      <section class="panel schedule ion"><h2>${icon('clock')}${t('个人重置卡与公开预告','Cards and announcements')}</h2>
+      <section class="panel schedule"><h2>${icon('clock')}${t('个人重置卡与公开预告','Cards and announcements')}</h2>
         ${events||missing}</section>
     </div>`
   function highlight(i) {
@@ -797,8 +820,15 @@ function radar() {
       t('未来 24 小时暂无信号','No signals within 24 hours')
     document.querySelectorAll('[data-contact]').forEach((node,j)=>node.classList.toggle('lit',j===i))
   }
-  for (const node of document.querySelectorAll('[data-contact]'))
+  for (const node of document.querySelectorAll('[data-contact]')) {
     node.onfocus = node.onpointerenter = node.onclick = ()=>highlight(Number(node.dataset.contact))
+    node.onkeydown = e=>{
+      if (e.key==='Enter' || e.key===' ') {
+        e.preventDefault()
+        highlight(Number(node.dataset.contact))
+      }
+    }
+  }
   highlight(0)
 }
 
@@ -853,7 +883,7 @@ function scenario() {
   const at = hrs => new Date(demoStart+hrs*3600000).toISOString()
   const money = {active:true,next_at:at(6)}
   const pools = [
-    {id:'codex',name:'Codex',status:'surge_alert',remaining_pct:68,window_hours:168,deadline:at(4),surge_window:true,reset_credits:1},
+    {id:'codex',name:'Codex · Weekly',status:'surge_alert',remaining_pct:68,window_hours:168,deadline:at(4),surge_window:true,reset_credits:1},
     {id:'grok',name:'Grok Build',status:'surplus',remaining_pct:78,window_hours:168,deadline:at(51),public_only:true},
     {id:'agy',name:'Antigravity',status:'healthy',remaining_pct:64,window_hours:5,deadline:at(3.2)},
     {id:'cash',name:'DeepSeek API',kind:'api_cash',unit:'CNY',remaining:'328.60',off_peak:money,public_only:true},
@@ -861,6 +891,7 @@ function scenario() {
       off_peak:money,public_only:true,deadline:at(52),expires_at:at(52)},
     {id:'agy-rounds',name:'Antigravity · Daily',kind:'local_guardrail',unit:'rounds',remaining:'2',limit:4},
     {id:'codex-rounds',name:'Codex · Daily',kind:'local_guardrail',unit:'rounds',remaining:'3',limit:6},
+    {id:'codex-short',name:'Codex · 5h',remaining_pct:48,window_hours:5,deadline:at(2.8)},
   ].map((row,i)=>{
     const p = {kind:'subscription',unit:'%',status:'healthy',updated_at:at(-.035),...row}
     if (p.limit) Object.assign(p,{remaining_pct:100*p.remaining/p.limit,window_hours:24,deadline:at(12)})
@@ -869,7 +900,7 @@ function scenario() {
       p.remaining ??= String(p.remaining_pct)
       p.elapsed_pct = 100*(1-(Date.parse(p.deadline)-demoStart)/3600000/p.window_hours)
     }
-    p.source = ['Codex CLI','Grok CLI','Antigravity','DeepSeek','DeepSeek','Local','Local'][i]
+    p.source = ['Codex CLI','Grok CLI','Antigravity','DeepSeek','DeepSeek','Local','Local','Codex CLI'][i]
     return p
   })
   const history = Object.fromEntries(pools.map(p=>{
@@ -895,7 +926,7 @@ function scenario() {
   const usage = demoTokens('today','all')
   return {status:'surge_alert',pools,providers:pools,sources:{},refreshed_at:at(-.035),cards,external:false,
     token_usage_today:{enabled:true,total:usage.totals.total,by_vendor:Object.fromEntries(usage.vendors.map(v=>[v.id,v.total]))},
-    ledgers:{subscriptions:{count:3,unknown:0},guardrails:{count:2,unknown:0},
+    ledgers:{subscriptions:{count:4,unknown:0},guardrails:{count:2,unknown:0},
       balances:{count:2,unknown:0,by_kind:{api_cash:{CNY:'328.60'},expiring_grant:{CNY:'86.40'}}}},
     alerts:[{...reset,plan}],history,radar:{
       updated_at:at(-.05),monitor:{status:'Online',last_verified_at:at(-.05),pending_count:1,held_window_count:2},
@@ -949,7 +980,10 @@ function toast(message) {
   timer = setTimeout(()=>el.hidden=true, 4200)
 }
 function failure(error) {
-  if (dialog.open) {
+  if (!dashboard) {
+    $('#view').innerHTML = `<section class="panel empty" role="alert">${t('无法读取本地额度。','Could not load local quotas.')}
+      ${btn('retry',t('重试','Retry'),'refresh','secondary')}</section>`
+  } else if (dialog.open) {
     $('.form-error').hidden = false
     $('.form-error').textContent = error.message
   } else toast(error.message)
@@ -975,6 +1009,7 @@ function modal(title,content,submit,onSubmit) {
   form.onsubmit = async event => {
     event.preventDefault()
     if (!onSubmit) return
+    $('.form-error').hidden = true
     const button = form.querySelector('[type=submit]')
     button.disabled=true
     try { await onSubmit(Object.fromEntries(new FormData(form))) }
@@ -1042,35 +1077,45 @@ function manage() {
     ${btn('edit',t('编辑','Edit'),'edit','link',p.id)}</div>`).join('')+btn('add',t('新增工具','Add tool'),'plus','secondary'))
 }
 
+// 预览只读当前快照，沿用后端的可用量、任务限制及双窗口判定。
 function previewRanking(values) {
   const recommendations = [], blocked = []
   const cost = Number(values.estimate || 0)
   const targetUnit = values.unit || (cost ? '%' : '')
+  const pairIds = ['antigravity','antigravity-week']
+  const paired = dashboard.pools.some(p=>p.usage_only && pairIds.includes(p.id))
+  const windows = []
   for (const p of dashboard.pools) {
     const reasons = []
+    if (p.dispatch_blocked) reasons.push('agy_pair_not_ready')
     if (values.privacy==='private' && p.public_only) reasons.push('private_data')
     if (p.kind==='api_cash' && !values.cash_authorized) reasons.push('cash_unauthorized')
     if (p.kind==='local_guardrail') reasons.push('guardrail_only')
+    if (p.tasks?.length && !p.tasks.includes(values.task_type)) reasons.push('unsupported_task')
     if (p.status==='tight' || p.status==='stale_unknown') reasons.push(p.status)
     if (targetUnit && p.unit!==targetUnit) reasons.push('unit_mismatch')
-    if (p.remaining==null || Number(p.remaining)<cost || Number(p.remaining)===0) reasons.push('insufficient_budget')
+    const available = Object.hasOwn(p,'available') ? p.available : p.remaining
+    const availNum = (available === '' || available == null) ? NaN : Number(available)
+    if (!Number.isFinite(availNum) || availNum < cost || availNum <= 0) reasons.push('insufficient_budget')
     if (reasons.length) blocked.push({id:p.id,reasons})
     else {
-      const bonuses = {surge_window:p.surge_window?100:0,surplus:p.status==='surplus'?40:0,
-        off_peak:p.off_peak?.active?15:0,non_cash:p.kind!=='api_cash'?20:0}
-      recommendations.push({id:p.id,reasons:Object.keys(bonuses).filter(k=>bonuses[k]),
+      const bonuses = {surge_window:p.surge_window?100:0,surplus:p.status==='surplus' && p.non_rollover!==false?40:0,
+        off_peak:p.off_peak?.active?15:0,non_cash:p.kind!=='api_cash'?20:0,specialized:p.tasks?.length?5:0}
+      const target = paired && pairIds.includes(p.id) ? windows : recommendations
+      target.push({id:p.id,reasons:Object.keys(bonuses).filter(k=>bonuses[k]),
         score:Object.values(bonuses).reduce((a,b)=>a+b,0)})
     }
   }
-  return {recommendations:recommendations.sort((a,b)=>b.score-a.score),blocked}
+  if (windows.length===2) recommendations.push(windows.find(r=>r.id===pairIds[0]))
+  else if (windows.length) blocked.push({id:windows[0].id,reasons:['agy_pair_not_ready']})
+  recommendations.sort((a,b)=>b.score-a.score || (a.id<b.id?-1:1))
+  return {recommendations,blocked}
 }
 function recommend() {
   const unitOptions = {'':t('不限（全池对比）','Any unit'),'%':'% · '+t('订阅比例','Percent'),'CNY':'CNY · '+t('人民币','CNY'),'USD':'USD · '+t('美元','USD')}
-  const presets = `<div class="presets">
-    <button type="button" class="feed-pill" data-preset="general">${t('通用对比','General')}</button>
-    <button type="button" class="feed-pill" data-preset="private">${t('隐私代码审查','Private code')}</button>
-    <button type="button" class="feed-pill" data-preset="cash">${t('批量/允许现金','Batch + cash')}</button>
-  </div>`
+  let latestQuery = 0
+  const choices = `<div class="presets">${Object.entries(presetLabels()).map(([id,label])=>
+    `<button type="button" data-preset="${id}">${label}</button>`).join('')}</div>`
   async function runQuery(values) {
     const req = {
       task_type: values.task_type || 'general',
@@ -1079,46 +1124,42 @@ function recommend() {
       unit: values.unit || null,
       cash_authorized: Boolean(values.cash_authorized),
     }
+    const target = $('#result')
+    const request = ++latestQuery
     const result = demo ? previewRanking(req) : await api('recommend',req)
-    const reasons = {private_data:'仅公开数据',cash_unauthorized:'未授权现金',guardrail_only:'仅安全阀',unsupported_task:'任务类型不匹配',
-      agy_pair_not_ready:'五小时或周额度不足、未核实',tight:'额度偏紧',stale_unknown:'未校准',unit_mismatch:'单位不同',insufficient_budget:'可用量不足',surge_window:'紧急窗口',
-      surplus:'富余',off_peak:'闲时半价',non_cash:'不使用现金',specialized:'任务匹配'}
+    if (!target.isConnected || request!==latestQuery) return
     function ranked(rows) {
       return rows.map(r=>`<div class="entry"><div class="row"><b>${poolName(r.id)}</b><strong>${r.score??''}</strong></div>
-        ${r.score!=null?`<div class="score"><i style="width:${clamp(r.score/1.4)}%"></i></div>`:''}
-        ${r.reasons.map(key=>`<span class="tag ${r.score==null?'blocked':''}">${esc(t(reasons[key]||key,key.replaceAll('_',' ')))}</span>`).join('')}</div>`).join('')||`<p class="hint">${t('暂无匹配项','None')}</p>`
+        ${r.score!=null?scoreBar(r.score):''}
+        ${r.reasons.map(key=>`<span class="tag ${r.score==null?'blocked':''}">${esc(reason(key))}</span>`).join('')}</div>`).join('')||`<p class="hint">${t('暂无匹配项','None')}</p>`
     }
-    $('#result').innerHTML=`<h3>PAIOS · ${t('优先顺序','Ranked')}</h3>${ranked(result.recommendations)}
+    target.innerHTML=`<h3>PAIOS · ${t('优先顺序','Ranked')}</h3>${ranked(result.recommendations)}
       <h3>${t('已拦截','Blocked')}</h3>${ranked(result.blocked)}`
   }
   modal(t('调度推荐（PAIOS 问路）','Dispatch advisor (PAIOS)'),
-    presets +
+    choices +
     pair(field('task_type',t('任务类型','Task type'),'text','general','required'),
       select('privacy',t('数据隐私','Privacy'),{public:t('公开','Public'),private:t('私密','Private')}))+
     pair(field('estimate',t('预估用量','Estimate'),'number',0,'min="0" step="any" required'),
       select('unit',t('用量单位','Unit'),unitOptions,''))+
     check('cash_authorized',t('允许推荐付费现金池','Include paid cash pools'),false)+
     `<div class="hint">${t('仅问路，不占额、不执行任务。','Read only. No reservations or execution.')}</div><div id="result"></div>`,
-    t('重新查询','Recommend'),async values=>{
+    t('重新查询','Dispatch'),async values=>{
       values.cash_authorized = form.elements.cash_authorized.checked
       await runQuery(values)
     })
-  form.querySelectorAll('[data-preset]').forEach(btn=>{
-    btn.onclick = () => {
-      const p = btn.dataset.preset
-      if (p === 'general') { form.elements.task_type.value='general'; form.elements.privacy.value='public'; form.elements.estimate.value='0'; form.elements.unit.value=''; form.elements.cash_authorized.checked=false }
-      if (p === 'private') { form.elements.task_type.value='coding'; form.elements.privacy.value='private'; form.elements.estimate.value='5'; form.elements.unit.value='%'; form.elements.cash_authorized.checked=false }
-      if (p === 'cash') { form.elements.task_type.value='batch'; form.elements.privacy.value='public'; form.elements.estimate.value='0'; form.elements.unit.value=''; form.elements.cash_authorized.checked=true }
-      runQuery({
-        task_type: form.elements.task_type.value,
-        privacy: form.elements.privacy.value,
-        estimate: form.elements.estimate.value,
-        unit: form.elements.unit.value,
-        cash_authorized: form.elements.cash_authorized.checked,
-      }).catch(failure)
+  form.querySelectorAll('[data-preset]').forEach(button=>{
+    button.onclick = () => {
+      const values = presets[button.dataset.preset]
+      for (const [name,value] of Object.entries(values)) {
+        const field = form.elements[name]
+        if (field.type==='checkbox') field.checked = value
+        else field.value = value
+      }
+      runQuery(values).catch(failure)
     }
   })
-  runQuery({task_type:'general',privacy:'public',estimate:0,unit:'',cash_authorized:false}).catch(failure)
+  runQuery(presets.general).catch(failure)
 }
 
 async function digestText() {
@@ -1139,8 +1180,9 @@ async function copy(text) {
     input.remove()
     if (!ok) throw Error(t('剪贴板不可用，请手动复制。','Clipboard unavailable. Copy manually.'))
   }
-  if (dialog.open) {
-    $('#copied').textContent = t('已复制','Copied')
+  const copied = dialog.open && $('#copied')
+  if (copied) {
+    copied.textContent = t('已复制','Copied')
   } else toast(t('已复制到剪贴板','Copied to clipboard'))
 }
 async function digest() {
@@ -1153,8 +1195,6 @@ async function digest() {
 function navigation(next) {
   $('#toast').hidden = true
   view = next
-  search = ''
-  filter = 'all'
   render()
   window.scrollTo(0,0)
 }
@@ -1166,12 +1206,21 @@ function toggleDemo() {
   tokenRange = '7d'
   tokenSource = 'all'
   openVendors.clear()
-  selected = ''
+  selected = search = ''
+  filter = radarFeed = 'all'
+  standbyOpen = null
+  dispatchOpen = false
+  preset = 'general'
   $('#toast').hidden = true
   navigation('home')
 }
+function updateTriage(action) {
+  $('#triage').innerHTML = triage()
+  tick()
+  $(`#triage [data-action="${action}"]${action==='preset'?'[aria-pressed=true]':''}`)?.focus({preventScroll:true})
+}
 const actions = {
-  close:()=>dialog.close(), manage, digest, recommend, calibrate, edit:editor, add:()=>editor(), command,
+  retry:reload, close:()=>dialog.close(), manage, digest, recommend, calibrate, edit:editor, add:()=>editor(), command,
   home:()=>navigation('home'), radar:()=>navigation('radar'), demo:toggleDemo,
   tokens:id=>{
     if (id) {
@@ -1184,16 +1233,20 @@ const actions = {
   'token-range':id=>{tokenRange=id;return tokens()},
   'token-source':id=>{tokenSource=id;return tokens()},
   'token-retry':()=>tokens(),
-  filter:id=>{filter=id;renderPools()},
-  'toggle-standby':()=>{standbyOpen=!standbyOpen;renderPools()},
-  'focus-pool':id=>{
-    const el = document.querySelector(`[data-pool="${CSS.escape(id)}"]`)
-    if (!el) return
-    el.scrollIntoView({behavior:'smooth',block:'center'})
-    el.classList.remove('pulse-focus')
-    void el.offsetWidth
-    el.classList.add('pulse-focus')
+  filter:id=>{
+    filter=id
+    standbyOpen=null
+    renderPools()
+    $('#filters [aria-pressed=true]').focus({preventScroll:true})
   },
+  'toggle-standby':()=>{
+    standbyOpen=$('.standby-toggle').getAttribute('aria-expanded')!=='true'
+    renderPools()
+    $('.standby-toggle').focus({preventScroll:true})
+  },
+  'toggle-dispatch':()=>{dispatchOpen=!dispatchOpen;updateTriage('toggle-dispatch')},
+  preset:id=>{preset=id;updateTriage('preset')},
+  matrix:()=>($('#pools [aria-current=true]') || $('#query')).focus(),
   'radar-feed':id=>{radarFeed=id;radar()},
   theme:()=>{localStorage.theme=root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';render()},
   lang:()=>{
@@ -1202,9 +1255,9 @@ const actions = {
     if (demo) dashboard=scenario()
     render()
   },
-  report:()=>modal(t('助手汇报','Import report'),targets()+
+  report:()=>modal(t('助手汇报','Import'),targets()+
     `<label>${t('汇报文本或 JSON','Report text or JSON')}<textarea name="report" required maxlength="10000" placeholder="${t('剩余 62%，2 小时 30 分后重置','62% remaining, resets in 2h 30m')}"></textarea></label>`,
-    t('导入汇报','Import report'),async values=>{await api('ingest',values);await saved()}),
+    t('导入汇报','Import'),async values=>{await api('ingest',values);await saved()}),
   refresh:async()=>{
     real = dashboard = await api('refresh',{})
     render()
@@ -1215,10 +1268,13 @@ const actions = {
     when('at',t('重置或过期时间','Reset or expiry'),null,'required'),
     t('登记重置卡','Add reset card'),async values=>{await api('reset-cards',values);await saved()}),
   'copy-task':async id=>{
-    const [i,j] = id.split('-')
-    const a = dashboard.alerts[i]
-    const name = dashboard.pools.find(p=>p.id===a.provider)?.name
-    await copy(`${demo?'[DEMO SANDBOX] ':''}${name} · ${a.plan[j].title} · ${t('请在重置前完成并汇报结果','Complete before reset and report results')} (${stamp(a.at,true)} CST)`)
+    const m = /^(\d+)-(\d+)$/.exec(id || '')
+    if (!m) return
+    const a = dashboard.alerts[+m[1]]
+    const task = a?.plan?.[+m[2]]
+    if (!task) return
+    const name = dashboard.pools.find(p=>p.id===a.provider)?.name || a.provider || ''
+    await copy(`${demo?'[DEMO SANDBOX] ':''}${name} · ${task.title} · ${t('请在重置前完成并汇报结果','Complete before reset and report results')} (${stamp(a.at,true)} CST)`)
   },
   'copy-digest':async()=>copy(dialog.open?$('#form pre').textContent:await digestText()),
   delete:async id=>{
@@ -1235,7 +1291,7 @@ const actions = {
 }
 const restricted = new Set(['calibrate','edit','add','manage','report','refresh','add-card','delete','send'])
 async function runAction(action,id) {
-  if (!dashboard) return
+  if (!dashboard && action!=='retry') return
   if (demo && restricted.has(action)) return toast(sandboxNotice())
   try { await actions[action](id) }
   catch (error) { failure(error) }
@@ -1251,19 +1307,20 @@ document.addEventListener('click',async event=>{
 
 function command() {
   const entries = [
-    ['home',t('监控台','Dashboard'),'grid'],['radar',t('重置雷达','Reset radar'),'radar'],
+    ['home',t('配额台','Dashboard'),'grid'],['radar',t('重置雷达','Reset radar'),'radar'],
     ['tokens',t('Token 消耗','Tokens'),'tokens'],
-    ['recommend',t('调度推荐','Dispatch advisor'),'route'],['digest',t('飞书晚报预览','Digest preview'),'mail'],
+    ['recommend',t('调度问路','Dispatch'),'route'],['digest',t('飞书晚报预览','Digest preview'),'mail'],
     ['refresh',t('刷新额度','Refresh pools'),'refresh'],['demo',demo?t('退出演练','Exit demo'):t('进入演练沙盒','Enter demo sandbox'),'rocket'],
     ['theme',t('切换深浅主题','Switch theme'),'moon'],['lang',t('切换语言 · English','Language · 中文'),'globe'],
     ['copy-digest',t('复制飞书日报','Copy Lark digest'),'copy'],
     ...dashboard.pools.filter(p=>!p.usage_only).map(p=>['calibrate',t('校准','Calibrate')+' · '+p.name,'target',p.id])
   ]
+  palette.setAttribute('aria-label',t('指令面板','Command palette'))
   palette.innerHTML = `<div class="finder">${icon('search')}
-    <input role="combobox" aria-controls="commands" aria-expanded="true" autocomplete="off"
+    <input aria-label="${t('搜索指令','Search commands')}" role="combobox" aria-controls="commands" aria-expanded="true" autocomplete="off"
       placeholder="${t('搜索指令、工具或视图…','Search commands, tools or views…')}"><kbd>ESC</kbd></div>
     <div id="commands" role="listbox"></div>
-    <div class="guide"><span>↑ ↓ ${t('选择','Navigate')}</span><span>↵ ${t('执行','Run')}</span><b>COMMAND PALETTE</b></div>`
+    <div class="guide"><span>↑ ↓ ${t('选择','Navigate')}</span><span>↵ ${t('执行','Run')}</span><b>${t('指令面板','Command palette')}</b></div>`
   const input = $('#palette input'), list = $('#commands')
   let matches, index
   function choose(i) {
@@ -1315,35 +1372,19 @@ for (const el of [dialog,palette]) el.addEventListener('click',e=>{
   }
 })
 
-// 静止偏好、页面不可见时不保持动画循环。
-function stardust() {
-  const canvas = $('#stars'), ctx = canvas.getContext('2d')
-  const stars = Array.from({length:165},()=>[Math.random(),Math.random(),Math.random()+.3,Math.random()*6])
-  let frame, last = 0
-  function paint(time) {
-    if (time-last>=16 || !time) {
-      ctx.clearRect(0,0,canvas.width,canvas.height)
-      ctx.fillStyle = '#a9ddff'
-      for (const [u,v,r,phase] of stars) {
-        ctx.globalAlpha = .45+.32*Math.sin(time*.0008+phase)
-        ctx.fillRect(u*canvas.width,(v*canvas.height+time*.001*r)%canvas.height,r,r)
-      }
-      last = time
-    }
-    if (!motion.matches && !document.hidden) frame = requestAnimationFrame(paint)
-  }
-  function reset() {
-    cancelAnimationFrame(frame)
-    canvas.width = innerWidth
-    canvas.height = innerHeight
-    paint(0)
-  }
-  motion.addEventListener('change',reset)
-  document.addEventListener('visibilitychange',reset)
-  window.addEventListener('resize',reset)
-  reset()
-}
-stardust()
+document.addEventListener('error',e=>{
+  const img = e.target
+  if (!(img instanceof HTMLImageElement)) return
+  const wrap = img.closest('.avatar[data-family]')
+  if (!wrap) return
+  const family = wrap.dataset.family || ''
+  const glyph = demoBrands[family]
+  wrap.style.background = ''
+  if (familyNames[family]) wrap.classList.add(family)
+  wrap.setAttribute('aria-hidden','true')
+  if (glyph) wrap.innerHTML = `<svg viewBox="${glyph.viewBox}" fill="${glyph.fill}" aria-hidden="true"><path d="${glyph.d}"/></svg>`
+  else wrap.textContent = Array.from(String(wrap.dataset.name || '?'))[0] || '?'
+},true)
 setInterval(()=>{
   if (!demo && !inFlight && !dialog.open && !palette.open && !document.hidden && document.activeElement!==$('#query'))
     reload().catch(failure)

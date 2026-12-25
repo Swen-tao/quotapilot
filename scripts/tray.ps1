@@ -72,12 +72,13 @@ function Open-DashboardApp {
 
 function Get-StatusHex([string]$status) {
     switch ($status) {
-        'surge_alert'  { return '#FFAB64' }
-        'renewal_soon' { return '#FFAB64' }
-        'tight'        { return '#FF6783' }
-        'surplus'      { return '#B592FF' }
-        'healthy'      { return '#42DEF7' }
-        default        { return '#8194B1' }
+        'surge_alert'  { return '#F59E0B' }
+        'renewal_soon' { return '#818CF8' }
+        'tight'        { return '#EF4444' }
+        'offline'      { return '#EF4444' }
+        'surplus'      { return '#14B8A6' }
+        'healthy'      { return '#14B8A6' }
+        default        { return '#6E8098' }
     }
 }
 
@@ -99,7 +100,7 @@ function New-StatusTrayIcon([string]$hexColor) {
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 8, 17, 34))
+    $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 13, 19, 28))
     $g.FillEllipse($bgBrush, 1, 1, 30, 30)
 
     $accent = [System.Drawing.ColorTranslator]::FromHtml($hexColor)
@@ -108,7 +109,7 @@ function New-StatusTrayIcon([string]$hexColor) {
     $ringPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
     $g.DrawArc($ringPen, 4, 4, 24, 24, -125, 290)
 
-    $dimPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(70, 138, 174, 231)), 1.5
+    $dimPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(140, 40, 53, 70)), 1.5
     $g.DrawEllipse($dimPen, 9, 9, 14, 14)
 
     $coreBrush = New-Object System.Drawing.SolidBrush $accent
@@ -208,47 +209,47 @@ $xaml = @"
         Width="372" SizeToContent="Height" MaxHeight="560"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize">
-    <Border Margin="10" CornerRadius="16" Background="#F2091120" BorderBrush="#4D42DEF7" BorderThickness="1">
+    <Border Margin="10" CornerRadius="10" Background="#F5141C27" BorderBrush="#283546" BorderThickness="1">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Color="#000000" Opacity="0.58"/>
+            <DropShadowEffect BlurRadius="16" ShadowDepth="4" Color="#000000" Opacity="0.45"/>
         </Border.Effect>
         <StackPanel Margin="16,14,16,14">
             <DockPanel LastChildFill="True" Margin="0,0,0,10">
                 <Button x:Name="BtnClose" DockPanel.Dock="Right" Content="✕" Width="24" Height="24"
-                        Background="Transparent" Foreground="#8194B1" BorderThickness="0"
+                        Background="Transparent" Foreground="#94A3B8" BorderThickness="0"
                         FontSize="12" Cursor="Hand" VerticalAlignment="Center"/>
-                <Border x:Name="StatusPill" DockPanel.Dock="Right" CornerRadius="10" Padding="8,2" Margin="0,0,8,0"
-                        Background="#2242DEF7" BorderBrush="#5542DEF7" BorderThickness="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="StatusText" Text="连接中" Foreground="#42DEF7" FontSize="11" FontWeight="SemiBold"/>
+                <Border x:Name="StatusPill" DockPanel.Dock="Right" CornerRadius="5" Padding="7,2" Margin="0,0,8,0"
+                        Background="#1E14B8A6" BorderBrush="#4414B8A6" BorderThickness="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusText" Text="连接中" Foreground="#14B8A6" FontSize="11" FontWeight="SemiBold"/>
                 </Border>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="LogoDot" Width="9" Height="9" Fill="#42DEF7" Margin="0,0,8,0"/>
-                    <TextBlock Text="QuotaPilot" Foreground="#F1F6FF" FontSize="16" FontWeight="Bold"/>
-                    <TextBlock Text=" HUD" Foreground="#42DEF7" FontSize="11" FontWeight="SemiBold" Margin="2,3,0,0"/>
+                    <Ellipse x:Name="LogoDot" Width="8" Height="8" Fill="#14B8A6" Margin="0,0,8,0"/>
+                    <TextBlock Text="QuotaPilot" Foreground="#E6EDF5" FontSize="15.5" FontWeight="SemiBold"/>
+                    <TextBlock Text=" HUD" Foreground="#6E8098" FontSize="11" FontWeight="SemiBold" Margin="2,2,0,0"/>
                 </StackPanel>
             </DockPanel>
 
-            <Border x:Name="AlertBanner" Visibility="Collapsed" CornerRadius="10" Padding="10,7" Margin="0,0,0,10"
-                    Background="#26FFAB64" BorderBrush="#66FFAB64" BorderThickness="1">
-                <TextBlock x:Name="AlertText" Foreground="#FFD1A8" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            <Border x:Name="AlertBanner" Visibility="Collapsed" CornerRadius="6" Padding="10,7" Margin="0,0,0,10"
+                    Background="#1BF59E0B" BorderBrush="#F59E0B" BorderThickness="3,1,1,1">
+                <TextBlock x:Name="AlertText" Foreground="#FDE68A" FontSize="12" TextTrimming="CharacterEllipsis"/>
             </Border>
 
             <StackPanel x:Name="PoolList" Margin="0,0,0,8"/>
 
-            <Border x:Name="GuardBox" Visibility="Collapsed" CornerRadius="9" Padding="9,6" Margin="0,2,0,10"
-                    Background="#148AAEE7" BorderBrush="#2A8AAEE7" BorderThickness="1">
-                <TextBlock x:Name="GuardText" Foreground="#A3B4CC" FontSize="11" TextTrimming="CharacterEllipsis"/>
+            <Border x:Name="GuardBox" Visibility="Collapsed" CornerRadius="6" Padding="9,6" Margin="0,2,0,10"
+                    Background="#1B2533" BorderBrush="#283546" BorderThickness="1">
+                <TextBlock x:Name="GuardText" Foreground="#94A3B8" FontSize="11" TextTrimming="CharacterEllipsis"/>
             </Border>
 
-            <Border BorderBrush="#268AAEE7" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+            <Border BorderBrush="#283546" BorderThickness="0,1,0,0" Padding="0,10,0,0">
                 <DockPanel LastChildFill="True">
-                    <Button x:Name="BtnOpen" DockPanel.Dock="Right" Content="打开驾驶舱" Padding="12,6" Margin="8,0,0,0"
-                            Background="#2442DEF7" Foreground="#73F0FF" BorderBrush="#5542DEF7" BorderThickness="1"
+                    <Button x:Name="BtnOpen" DockPanel.Dock="Right" Content="打开配额台" Padding="12,6" Margin="8,0,0,0"
+                            Background="#3B82F6" Foreground="#08121F" BorderBrush="#3B82F6" BorderThickness="1"
                             FontSize="12" FontWeight="SemiBold" Cursor="Hand"/>
                     <Button x:Name="BtnRefresh" DockPanel.Dock="Right" Content="刷新" Padding="11,6"
-                            Background="#1B2A45" Foreground="#F1F6FF" BorderBrush="#3A8AAEE7" BorderThickness="1"
+                            Background="#1B2533" Foreground="#E6EDF5" BorderBrush="#283546" BorderThickness="1"
                             FontSize="12" Cursor="Hand"/>
-                    <TextBlock x:Name="UpdatedText" Text="正在读取..." Foreground="#8194B1" FontSize="11" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="UpdatedText" Text="正在读取..." Foreground="#6E8098" FontSize="11" VerticalAlignment="Center"/>
                 </DockPanel>
             </Border>
         </StackPanel>
@@ -293,7 +294,7 @@ function Add-PoolRow($pool) {
 
     $nameTxt = New-Object System.Windows.Controls.TextBlock
     $nameTxt.Text = [string]$pool.name
-    $nameTxt.Foreground = New-ColorBrush '#F1F6FF'
+    $nameTxt.Foreground = New-ColorBrush '#E6EDF5'
     $nameTxt.FontSize = 12.5
     $nameTxt.FontWeight = [System.Windows.FontWeights]::SemiBold
     $nameTxt.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
@@ -301,11 +302,11 @@ function Add-PoolRow($pool) {
     [void]$row.Children.Add($top)
 
     $track = New-Object System.Windows.Controls.Grid
-    $track.Height = 6
-    $track.Margin = New-Object System.Windows.Thickness(0, 4, 0, 2)
+    $track.Height = 8
+    $track.Margin = New-Object System.Windows.Thickness(0, 5, 0, 3)
     $bgBar = New-Object System.Windows.Controls.Border
-    $bgBar.CornerRadius = New-Object System.Windows.CornerRadius(3)
-    $bgBar.Background = New-ColorBrush '#FFFFFF' 24
+    $bgBar.CornerRadius = New-Object System.Windows.CornerRadius(2)
+    $bgBar.Background = New-ColorBrush '#283546'
     [void]$track.Children.Add($bgBar)
 
     $pct = 0.0
@@ -324,11 +325,31 @@ function Add-PoolRow($pool) {
     [void]$barGrid.ColumnDefinitions.Add($fillCol)
     [void]$barGrid.ColumnDefinitions.Add($restCol)
     $fillBar = New-Object System.Windows.Controls.Border
-    $fillBar.CornerRadius = New-Object System.Windows.CornerRadius(3)
+    $fillBar.CornerRadius = New-Object System.Windows.CornerRadius(2)
     $fillBar.Background = New-ColorBrush $hex
     [System.Windows.Controls.Grid]::SetColumn($fillBar, 0)
     [void]$barGrid.Children.Add($fillBar)
     [void]$track.Children.Add($barGrid)
+
+    # Dual-cursor time-left marker matching the web matrix burn bar.
+    if ($null -ne $pool.remaining_pct -and $null -ne $pool.elapsed_pct) {
+        $timeLeft = [Math]::Max(0.0, [Math]::Min(100.0, 100.0 - [double]$pool.elapsed_pct))
+        $cLeft = New-Object System.Windows.Controls.ColumnDefinition
+        $cLeft.Width = New-Object System.Windows.GridLength($timeLeft, [System.Windows.GridUnitType]::Star)
+        $cRight = New-Object System.Windows.Controls.ColumnDefinition
+        $cRight.Width = New-Object System.Windows.GridLength([Math]::Max(0.001, 100.0 - $timeLeft), [System.Windows.GridUnitType]::Star)
+        $cGrid = New-Object System.Windows.Controls.Grid
+        $cGrid.Margin = New-Object System.Windows.Thickness(0, -2, 0, -2)
+        [void]$cGrid.ColumnDefinitions.Add($cLeft)
+        [void]$cGrid.ColumnDefinitions.Add($cRight)
+        $cursor = New-Object System.Windows.Controls.Border
+        $cursor.Width = 2
+        $cursor.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+        $cursor.Background = New-ColorBrush '#E6EDF5'
+        [System.Windows.Controls.Grid]::SetColumn($cursor, 0)
+        [void]$cGrid.Children.Add($cursor)
+        [void]$track.Children.Add($cGrid)
+    }
     [void]$row.Children.Add($track)
 
     $metaParts = @()
@@ -341,7 +362,7 @@ function Add-PoolRow($pool) {
     if ($pool.reset_credits) { $metaParts += "重置卡×$($pool.reset_credits)" }
     $metaTxt = New-Object System.Windows.Controls.TextBlock
     $metaTxt.Text = ($metaParts -join ' · ')
-    $metaTxt.Foreground = New-ColorBrush '#8194B1'
+    $metaTxt.Foreground = New-ColorBrush '#94A3B8'
     $metaTxt.FontSize = 10.5
     [void]$row.Children.Add($metaTxt)
 
@@ -354,16 +375,16 @@ function Update-HudAndTray {
         Set-TrayStatusIcon 'offline'
         $tray.Text = 'QuotaPilot (离线)'
         $statusText.Text = '服务离线'
-        $statusText.Foreground = New-ColorBrush '#FF6783'
-        $statusPill.Background = New-ColorBrush '#FF6783' 32
-        $statusPill.BorderBrush = New-ColorBrush '#FF6783' 90
-        $logoDot.Fill = New-ColorBrush '#FF6783'
+        $statusText.Foreground = New-ColorBrush '#EF4444'
+        $statusPill.Background = New-ColorBrush '#EF4444' 30
+        $statusPill.BorderBrush = New-ColorBrush '#EF4444' 90
+        $logoDot.Fill = New-ColorBrush '#EF4444'
         $alertBox.Visibility = [System.Windows.Visibility]::Collapsed
         $guardBox.Visibility = [System.Windows.Visibility]::Collapsed
         $poolList.Children.Clear()
         $msg = New-Object System.Windows.Controls.TextBlock
         $msg.Text = "无法连接 $url，请检查 QuotaPilot-Server 计划任务。"
-        $msg.Foreground = New-ColorBrush '#A3B4CC'
+        $msg.Foreground = New-ColorBrush '#94A3B8'
         $msg.FontSize = 12
         $msg.TextWrapping = [System.Windows.TextWrapping]::Wrap
         [void]$poolList.Children.Add($msg)
@@ -415,8 +436,8 @@ function Update-HudAndTray {
     }
     if ($subs.Count -eq 0 -and $funds.Count -eq 0) {
         $empty = New-Object System.Windows.Controls.TextBlock
-        $empty.Text = '暂无有效读数，请打开驾驶舱校准。'
-        $empty.Foreground = New-ColorBrush '#8194B1'
+        $empty.Text = '暂无有效读数，请打开配额台校准。'
+        $empty.Foreground = New-ColorBrush '#6E8098'
         $empty.FontSize = 12
         [void]$poolList.Children.Add($empty)
     }
@@ -481,7 +502,7 @@ Set-TrayStatusIcon 'stale_unknown'
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $hudItem = $menu.Items.Add('打开 Mini HUD 悬浮卡')
 $hudItem.Add_Click({ Show-Hud })
-$openItem = $menu.Items.Add('打开独立驾驶舱窗口')
+$openItem = $menu.Items.Add('打开独立配额台窗口')
 $openItem.Add_Click({ Open-DashboardApp })
 $refreshItem = $menu.Items.Add('立即刷新全部额度')
 $refreshItem.Add_Click({ Start-AsyncRefresh })
