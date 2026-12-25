@@ -19,10 +19,16 @@ def _rpc(args, timeout):
     def reader():
         try:
             for raw in proc.stdout:
-                message = json.loads(raw)
-                if message.get("id") in (1, 2) and "method" not in message:
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(message, dict) and message.get("id") in (1, 2) and "method" not in message:
                     replies.put(message)
-        except (ValueError, OSError, AttributeError):
+        except OSError:
             pass
         finally:
             replies.put(None)

@@ -36,6 +36,30 @@ class CollectorTests(Workspace):
         self.assertEqual((short["used_pct"], short["countdown"], short["window_hours"]), (23, 7200, 5))
         self.assertEqual((week["used_pct"], week["countdown"], week["window_hours"]), (60, 86400, 168))
 
+    def test_codex_ignores_non_json_noise_and_rejects_pure_garbage(self):
+        noisy = """
+import json, sys
+assert sys.argv[1:] == ["app-server"]
+print("", flush=True)
+print("WARN: transient startup notice", flush=True)
+print("[1, 2, 3]", flush=True)
+first = json.loads(input())
+print(json.dumps({"id": first["id"], "result": {}}), flush=True)
+assert json.loads(input())["method"] == "initialized"
+second = json.loads(input())
+print("INFO: trailing log line", flush=True)
+print(json.dumps({"id": second["id"], "result": {"rateLimitsByLimitId": {"codex": {
+    "primary": {"usedPercent": 19, "resetsAt": %d, "windowDurationMins": 10080}}}}}), flush=True)
+""" % (NOW.timestamp() + 86400)
+        app = self.app([target("ok_c", "noisy", "weekly"), target("bad_c", "garbage", "weekly")],
+                       sources={
+                           "noisy": {"type": "codex_app_server", "command": self.script(noisy, "noisy.py")},
+                           "garbage": {"type": "codex_app_server", "command": self.script("print('not json', flush=True)", "garbage.py")},
+                       }, external=True)
+        ok_row, bad_row = app.refresh()["pools"]
+        self.assertEqual((ok_row["used_pct"], ok_row["window_hours"], ok_row["error"]), (19, 168, None))
+        self.assertEqual((bad_row["error"], bad_row["status"]), ("invalid_response", "stale_unknown"))
+
     def test_codex_timeout_missing_failed_and_bad_json_isolation(self):
         sources = {
             "timeout": {"type": "codex_app_server", "command": self.script("import time; time.sleep(8)"), "timeout": .2},
