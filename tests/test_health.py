@@ -1,9 +1,10 @@
 import unittest
-from datetime import timedelta
+from datetime import UTC, timedelta, timezone
 
 from quotapilot.collectors.http import off_peak
 from quotapilot.health_engine import evaluate, overview
 from quotapilot.models import instant, observation
+from quotapilot.reset_radar import convert_reset_time_to_bj
 from support import NOW
 
 
@@ -13,6 +14,52 @@ def pool(kind="subscription", data=None, **settings):
 
 
 class HealthTests(unittest.TestCase):
+    def test_weekly_progress_and_pace_across_pacific_clock_changes(self):
+        # 当地同一钟点相隔七天可能只有 167 小时或长达 169 小时。显式起点优先于名义周长。
+        spec = {"id": "week", "kind": "subscription", "window_hours": 168}
+        zones = (UTC, timezone(timedelta(hours=-8)), timezone(timedelta(hours=5, minutes=45)), NOW.tzinfo)
+        for start, reset, hours in (
+            ("2026-03-05 12:00 PT", "2026-03-12 12:00 PT", 167),
+            ("2026-10-29 12:00 PT", "2026-11-05 12:00 PT", 169),
+            ("2026-12-28 12:00 PT", "2027-01-04 12:00 PT", 168),
+        ):
+            first = convert_reset_time_to_bj(start)["utc_iso"]
+            end = convert_reset_time_to_bj(reset)["bj_iso"]
+            timing = {"reset_at": end}
+            if hours != 168:
+                timing["starts_at"] = first
+            for hour in range(hours + 1):
+                now = (instant(first) + timedelta(hours=hour)).astimezone(zones[hour % len(zones)])
+                used = hour * 3537 / 10000
+                row = observation({**timing, "used_pct": used}, "manual", now)
+                result = evaluate(spec, row, now)
+                with self.subTest(hours=hours, hour=hour):
+                    self.assertEqual(result["countdown"], (hours - hour) * 3600)
+                    if hour == hours:
+                        self.assertEqual((result["status"], result["error"]), ("stale_unknown", "expired"))
+                        self.assertIsNone(result["pace_delta"])
+                    else:
+                        progress = 100 * hour / hours
+                        self.assertEqual(result["elapsed_pct"], round(progress, 2))
+                        self.assertAlmostEqual(result["pace_delta"], used - progress, delta=0.005)
+
+    def test_weekly_status_uses_unrounded_progress(self):
+        # 临界点两侧的显示进度相同，但判定要精确到实际时刻。
+        for used, progress, before, exact, after in (
+            (50, 90, "surplus", "surge_alert", "surge_alert"),
+            (65, 50, "tight", "tight", "healthy"),
+            (30, 50, "healthy", "surplus", "surplus"),
+            (16.4, 1.4, "tight", "tight", "healthy"),
+            (12.3, 32.3, "healthy", "surplus", "surplus"),
+        ):
+            for shift, expected in ((-1, before), (0, exact), (1, after)):
+                with self.subTest(used=used, microseconds=shift):
+                    elapsed = timedelta(days=7) * progress / 100 + timedelta(microseconds=shift)
+                    result = pool(window_hours=168, reset_at=NOW + timedelta(days=7) - elapsed,
+                                  data={"used_pct": used})
+                    self.assertEqual(result["status"], expected)
+                    self.assertEqual(result["surge_window"], expected == "surge_alert")
+
     def test_six_states_and_pace(self):
         timing = dict(window_hours=100, reset_at=NOW + timedelta(hours=50))
         healthy = pool(**timing)

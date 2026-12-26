@@ -22,6 +22,16 @@ def tray_function(name):
     return re.search(rf"(?ms)^function {name}\b.*?^}}", TRAY).group()
 
 
+def run_dashboard_script(checks):
+    # 截在操作注册表之前，执行真实的页面计算和渲染函数。
+    script = """
+    import assert from 'node:assert/strict'
+    const document = {querySelector:()=>null, documentElement:{dataset:{}}}, localStorage = {}
+    """ + JS[:JS.index("\nconst actions = {")] + checks
+    subprocess.run(["node", "--input-type=module", "-"], input=script, encoding="utf-8",
+                   check=True, timeout=15)
+
+
 class TrayTests(unittest.TestCase):
     def test_status_palette_matches_dark_web_signals(self):
         cases = re.findall(r"'?(\w+)'?\s*\{\s*return '(#\w+)'\s*}", tray_function("Get-StatusHex"))
@@ -99,13 +109,48 @@ class ActuarialTests(unittest.TestCase):
         self.assertIn("p.elapsed_pct==null?null:clamp(100-p.elapsed_pct)", JS)
 
     @unittest.skipUnless(shutil.which("node"), "无 Node，仅检查页面源码契约")
+    def test_weekly_pace_includes_both_four_percent_boundaries(self):
+        # 进度分别为 1.0675% 和 1.0825%，消耗比例恰好为 104% 和 96%。
+        run_dashboard_script("""
+        const p = {deadline:'2027-01-08T08:00:00+08:00', window_hours:168}
+        for (const [ms, elapsed_pct, used_pct, step, outside] of [
+          [6456240, 1.07, 1.1102, .0001, /提前/],
+          [6546960, 1.08, 1.0392, -.0001, /富余/]
+        ]) {
+          Date.now = () => Date.parse('2027-01-01T00:00:00Z') + ms
+          dashboard = {now:new Date(Date.now()).toISOString()}
+          assert.equal(pace({...p, elapsed_pct, used_pct}), '消耗同步')
+          assert.match(pace({...p, elapsed_pct, used_pct:used_pct+step}), outside)
+        }
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "无 Node，仅检查页面源码契约")
+    def test_weekly_pace_predicts_the_same_outcome_at_each_hour(self):
+        # 每小时用 0.625 个百分点，第 160 小时恰好用尽。慢速样本按完整账期算期末余量。
+        run_dashboard_script("""
+        for (const [start, deadline, hours] of [
+          ['2026-12-28T12:00:00-08:00', '2027-01-05T04:00:00+08:00', 168],
+          ['2026-03-05T12:00:00-08:00', '2026-03-12T12:00:00-07:00', 167],
+          ['2026-10-29T12:00:00-07:00', '2026-11-05T12:00:00-08:00', 169]
+        ]) {
+          for (let hour=1; hour<=160; hour++) {
+            const now = Date.parse(start) + hour*3600000
+            Date.now = () => now
+            dashboard = {now:new Date(now).toISOString()}
+            const p = {window_hours:168, deadline, elapsed_pct:+(100*hour/hours).toFixed(2)}
+            if (hours!==168) p.starts_at = start
+            const sample = hours+'h, hour '+hour
+            assert.equal(pace({...p, used_pct:hour*.625}), '预计提前 '+(hours-160)+'h 耗尽', sample)
+            assert.equal(pace({...p, used_pct:hour*.4}), '预计富余 '+Math.round(100-hours*.4)+'%', sample)
+            assert.equal(pace({...p, used_pct:hour*.6}), '消耗同步', sample)
+          }
+        }
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "无 Node，仅检查页面源码契约")
     def test_render_triage_and_burn_bar_in_node(self):
-        # 截在操作注册表之前，执行真实的值守台、调度排序与燃烧条函数。
-        script = """
-        import assert from 'node:assert/strict'
-        const document = {querySelector:()=>null, documentElement:{dataset:{}}}, localStorage = {}
+        run_dashboard_script("""
         Date.now = () => Date.parse('2026-12-26T17:00:00Z')
-        """ + JS[:JS.index("\nconst actions = {")] + """
         dashboard = {status:'healthy', pools:[], alerts:[], radar:{events:[]},
           ledgers:{balances:{by_kind:{api_cash:{},expiring_grant:{}}}}}
         const event = {provider:'pool', at:'2026-12-26T18:00:00Z'}
@@ -129,6 +174,4 @@ class ActuarialTests(unittest.TestCase):
         for (const [elapsed_pct, left] of [[-5,100],[0,100],[12.5,87.5],[100,0],[105,0]]) {
           assert.ok(burnBar({remaining_pct:0,elapsed_pct}).includes('style="left:'+left+'%"'))
         }
-        """
-        subprocess.run(["node", "--input-type=module", "-"], input=script, encoding="utf-8",
-                       check=True, timeout=15)
+        """)

@@ -38,7 +38,8 @@ def parse_report(report, now, source="assistant"):
     reset = re.search(r"(?:重置|刷新|到期|reset|expire)", text)
     if reset:
         field = "expires_at" if reset[0] in ("到期", "expire") else "reset_at"
-        date = re.search(r"\d{4}-\d{2}-\d{2}(?:[t ]\d{2}:\d{2}(?::\d{2})?(?:z|[+-]\d{2}:\d{2})?)?", text)
+        date = re.search(r"\d{4}-\d{2}-\d{2}(?:[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?"
+                         r"(?:z|[+-]\d{2}(?::?\d{2})?(?![\d:]))?)?", text)
         clock = re.search(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)", text)
         if date:
             data[field] = date[0].upper()

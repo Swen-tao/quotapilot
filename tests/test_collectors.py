@@ -145,6 +145,15 @@ print(json.dumps({"id": second["id"], "result": {"rateLimitsByLimitId": {"codex"
         self.now += timedelta(days=2)
         self.assertEqual(app.refresh()["pools"][0]["status"], "stale_unknown")
 
+    def test_weekly_report_keeps_fractional_seconds_and_utc_offset(self):
+        reset = NOW + timedelta(days=7, microseconds=125000)
+        for stamp in ("2026-12-22T18:00:00.125-08:00", "2026-12-23T02:00:00.125Z",
+                      "2026-12-23T07:45:00.125+0545", "2026-12-23T07:00:00.125+05"):
+            with self.subTest(stamp=stamp):
+                row = parse_report(f"remaining 75%, reset {stamp}", NOW)
+                self.assertEqual(row["reset_at"], iso(reset))
+                self.assertEqual(row, parse_report({"remaining_pct": 75, "reset_at": stamp}, NOW))
+
     def test_dots_grok_text_json_and_rejections(self):
         left = parse_report("ChatGPT Dots 剩余 62%，2 小时 30 分后重置", NOW)
         self.assertEqual((left["used_pct"],left["reset_at"]), (38,iso(NOW+timedelta(minutes=150))))

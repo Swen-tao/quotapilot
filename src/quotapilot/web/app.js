@@ -406,16 +406,23 @@ function burnBar(p) {
 }
 function pace(p) {
   if (p.dispatch_blocked) return t('双窗未就绪','Pair blocked')
-  const used = p.used_pct, elapsed = p.elapsed_pct
-  if (used==null || elapsed==null || !p.deadline) return p.expires_at?t('到期失效','Expires'):
+  const used = p.used_pct
+  if (used==null || p.elapsed_pct==null || !p.deadline) return p.expires_at?t('到期失效','Expires'):
     p.kind==='api_cash'?t('按量付费','Pay as you go'):t('账期未知','Unknown cycle')
+  // 同一快照按实际起止时刻推算，避免周初放大两位小数的进度误差。
+  const end = Date.parse(p.deadline)
+  const span = p.starts_at ? end-Date.parse(p.starts_at) : p.window_hours*3600000
+  const elapsed = span>0 && dashboard?.now
+    ? clamp(100*(Date.parse(dashboard.now)-(end-span))/span) : p.elapsed_pct
   if (elapsed===0) return t('账期开始','Cycle started')
   const ratio = used/elapsed
-  if (ratio>1.04 && elapsed<100) {
-    const hours = (1-1/ratio)*secondsLeft(p.deadline)/36/(100-elapsed)
+  // 消耗比恰好落在 ±4% 边界时，除法的末位误差不应改变判定。
+  if (ratio>1.04+Number.EPSILON && elapsed<100) {
+    const windowHours = span>0 ? span/3600000 : secondsLeft(p.deadline)/36/(100-elapsed)
+    const hours = (1-1/ratio)*windowHours
     return t(`预计提前 ${num(+hours.toFixed(1))}h 耗尽`,`Empty ${num(+hours.toFixed(1))}h early`)
   }
-  if (ratio<.96) return t(`预计富余 ${Math.round(100*(1-ratio))}%`,`${Math.round(100*(1-ratio))}% projected surplus`)
+  if (ratio<.96-Number.EPSILON) return t(`预计富余 ${Math.round(100*(1-ratio))}%`,`${Math.round(100*(1-ratio))}% projected surplus`)
   return t('消耗同步','On pace')
 }
 function rowStart(p,classes='') {

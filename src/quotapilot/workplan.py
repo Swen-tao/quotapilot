@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime, timedelta
-from math import floor
+from fractions import Fraction
 
 from .models import BJ, amount, instant, iso, percent
 
@@ -71,9 +71,11 @@ def _report(pool, now):
 
 def _share(periods, start, reset, left, reserve):
     """按有效工作时间加权，向下取整至 0.1 个百分点。"""
-    durations = [(min(end, reset) - max(begin, start)).total_seconds()
+    durations = [(min(end, reset) - max(begin, start)) // timedelta(microseconds=1)
                  for begin, end in filter(None, periods) if max(begin, start) < min(end, reset)]
-    return floor(max(0, left - reserve) * 10 * durations[0] / sum(durations)) / 10, len(durations)
+    # 保持十进制额度和时长比例精确，避免恰好整除的份额被浮点误差再扣一档。
+    budget = max(0, Fraction(str(left)) - Fraction(str(reserve)))
+    return (budget * 10 * durations[0] // sum(durations)) / 10, len(durations)
 
 
 def _harness(pools, auth, start):

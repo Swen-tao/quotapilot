@@ -27,6 +27,26 @@ def plan(pools, now=NOW, **options):
 
 
 class WorkplanTests(unittest.TestCase):
+    def test_seven_equal_sessions_never_lose_or_overallocate_a_tenth(self):
+        short = pair()[0]
+        week = reading("antigravity-week", 100, 168, 168)
+        # 用十分之一个百分点做整数参照，覆盖 10% 预留以上的所有一位小数可用量。
+        for tenths in range(901):
+            with self.subTest(tenths=tenths):
+                available = str((100 + tenths) / 10)
+                result = plan([short, dict(week, available=available)], sessions=["20:00-21:00"] * 7)
+                self.assertEqual(result["weekly_share_pct"], (tenths // 7) / 10)
+
+    def test_weekly_share_does_not_round_down_an_exact_tenth_twice(self):
+        # 预留后恰有 2.6 个百分点，60 + 6 × 16 分钟，首段正好分到 1 个百分点。
+        sessions = ["20:00-20:16"] * 7
+        sessions[NOW.weekday()] = "20:00-21:00"
+        week = reading("antigravity-week", 100, 168, 168)
+        for available, share, severity in (("12.6", 1, "normal"), ("12.5999", 0.9, "warning")):
+            with self.subTest(available=available):
+                result = plan([pair()[0], dict(week, available=available)], sessions=sessions)
+                self.assertEqual((result["weekly_share_pct"], result["severity"]), (share, severity))
+
     def test_actual_remaining_time_until_mid_session_reset(self):
         result = plan(pair(), NOW.astimezone(timezone.utc))
         self.assertEqual((result["slot"], result["severity"], result["active"]), ("2026-12-18", "normal", True))

@@ -37,6 +37,7 @@ def evaluate(provider, reading, now, events=(), *, deepseek=False):
         pool[field] = reading.get(field) or provider.get(field)
     dates = [instant(pool[k]) for k in ("reset_at", "expires_at") if pool[k]]
     end = min(dates) if dates else None
+    elapsed = None
     if end:
         seconds = (end - now).total_seconds()
         pool.update(deadline=iso(end), countdown=max(0, int(seconds)))
@@ -44,7 +45,9 @@ def evaluate(provider, reading, now, events=(), *, deepseek=False):
         if not start and pool["window_hours"] and end > now:
             start = end - timedelta(hours=float(pool["window_hours"]))
         if start and start < end:
-            pool["elapsed_pct"] = round(max(0, min(100, 100 * (now - start) / (end - start))), 2)
+            # 仅在输出时舍入。周窗进度的半个末位相当于约 30 秒。
+            elapsed = max(0, min(100, 100 * (now - start) / (end - start)))
+            pool["elapsed_pct"] = round(elapsed, 2)
     updated = pool["updated_at"]
     if updated:
         pool["age_seconds"] = (now - instant(updated)).total_seconds()
@@ -62,6 +65,7 @@ def evaluate(provider, reading, now, events=(), *, deepseek=False):
     else:
         remaining = reading.get("remaining")
         used = reading.get("used_pct")
+        delta = 0
         if remaining is not None and limit:
             used = round(max(0, 100 - float(amount(remaining) / amount(limit) * 100)), 4)
         if used is not None:
@@ -71,17 +75,17 @@ def evaluate(provider, reading, now, events=(), *, deepseek=False):
                 remaining = amount(limit or 100) * Decimal(str(pool["remaining_pct"])) / 100
                 if remaining.as_tuple().exponent < -12:
                     remaining = remaining.quantize(Decimal("1e-12"), rounding=ROUND_DOWN)
-            if pool["elapsed_pct"] is not None:
-                pool["pace_delta"] = round(used - pool["elapsed_pct"], 2)
+            if elapsed is not None:
+                delta = Decimal(str(used)) - Decimal(str(elapsed))
+                pool["pace_delta"] = float(round(delta, 2))
         if remaining is not None:
             pool["remaining"] = str(remaining)
-        delta = pool["pace_delta"] or 0
         leftover = pool["remaining_pct"]
         significant = leftover >= 30 if leftover is not None else (
             remaining is not None and amount(remaining) > amount(provider.get("surge_min", 0)))
         expiring = end and seconds <= 86400 and (pool["expires_at"] or kind == "expiring_grant")
         short_window = kind == "subscription" and pool.get("window_hours") is not None and float(pool["window_hours"]) <= 6
-        last_tenth = end and seconds <= 86400 and (pool["elapsed_pct"] or 0) >= 90 and not short_window
+        last_tenth = end and seconds <= 86400 and (elapsed or 0) >= 90 and not short_window
         routine_surge = pool["non_rollover"] and significant and (expiring or last_tenth)
         has_event = any(event["provider"] == pool["id"] for event in events)
         renewal = pool["renewal_at"] and 0 <= (instant(pool["renewal_at"]) - now).total_seconds() <= 7 * 86400
