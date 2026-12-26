@@ -250,10 +250,16 @@ class Service:
         # 来源时钟可能略快。核销分界固定在采样时，不能随每次读取向前移动。
         readings = state.setdefault("readings", {})
         for key, row in rows.items():
-            if row.get("updated_at") and not row.get("error"):
-                previous = readings.get(key, {})
-                same = (previous.get("source") == row.get("source")
-                        and previous.get("updated_at") == row["updated_at"])
+            previous = readings.get(key, {})
+            same_source = previous.get("source") == row.get("source")
+            stamp = previous.get("updated_at") or previous.get("ledger_source_at")
+            if row.get("error") and row.get("agy_sample") and same_source:
+                # 失败时只保留偏快来源的时间分界，不能回填旧余额或对外显示旧采样时间。
+                fixed = previous.get("ledger_observed_at")
+                if fixed and stamp and fixed != stamp:
+                    rows[key] = {**row, "ledger_source_at": stamp, "ledger_observed_at": fixed}
+            elif row.get("updated_at") and not row.get("error"):
+                same = same_source and stamp == row["updated_at"]
                 sampled = self._exposure_observed_at(previous if same else row, row["updated_at"], now)
                 if row.get("agy_sample") or sampled != row["updated_at"]:
                     rows[key] = {**row, "ledger_observed_at": sampled}

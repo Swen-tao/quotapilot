@@ -226,12 +226,10 @@ class BudgetReservationStore:
         caps = {"antigravity": amount(limit_5h), "antigravity-week": amount(limit_week)}
         sizes = {"antigravity": size_5h, "antigravity-week": size_week}
         observed = {"antigravity": observed_at_5h, "antigravity-week": observed_at_week}
-        deadlines = {"antigravity": valid_until_5h, "antigravity-week": valid_until_week}
+        deadline = min((instant(t) for t in (valid_until_5h, valid_until_week) if t), default=None)
         with locked(self.directory, "reservations"):
-            now = instant(self.clock())
-            for provider, _, _ in AGY_PAIR:
-                if deadlines[provider] and instant(deadlines[provider]) <= now:
-                    raise ValueError("stale observation")
+            if deadline is not None and instant(self.clock()) >= deadline:
+                raise ValueError("stale observation")
             index = self._index()
             taken = self._ids(index)
             if key in taken or key + ":5h" in taken or key + ":week" in taken:
@@ -241,7 +239,11 @@ class BudgetReservationStore:
                 frozen, spent = exposure(logical, provider, observed[provider])
                 if frozen + spent + sizes[provider] > caps[provider]:
                     raise ValueError("insufficient budget")
-            created = iso(self.clock())
+            # 重放期间任一窗口都可能到期，用实际占额时间复核两窗。
+            now = instant(self.clock())
+            if deadline is not None and now >= deadline:
+                raise ValueError("stale observation")
+            created = iso(now)
             event = {
                 "kind": "pair", "reservation_id": key, "group_id": key, "unit": unit,
                 "created_at": created, "status": "HELD", "at": created,

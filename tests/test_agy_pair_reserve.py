@@ -4,6 +4,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
+from threading import Barrier
 from unittest.mock import patch
 
 from quotapilot.models import iso
@@ -367,6 +368,48 @@ class AgyPairReserveTests(Workspace):
                     "held_week": "1", "reservation_id": f"skew-later-{delta}"})
         self.assertEqual(self.held(app.budget, "antigravity"), 0)
 
+    def test_settlement_during_timeout_survives_replay_of_fast_source_sample(self):
+        receipt = {"group_id": "job", "actual_5h": "5", "actual_week": "4"}
+        stamp = iso(NOW + timedelta(seconds=30))
+        app = self.ready(self.configured({"proof": receipt}), updated_at=stamp)
+        app.reservation("reserve_agy_pair", {"group_id": "job", "held_5h": 5, "held_week": 4})
+        gate = Barrier(2, timeout=10)
+
+        def timeout(*args):
+            gate.wait()
+            gate.wait()
+            raise subprocess.TimeoutExpired("agy", 3)
+
+        self.now += timedelta(seconds=10)
+        with patch("quotapilot.collectors.agy.cli_json", timeout), ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(app.agy_usage)
+            gate.wait()
+            app.reservation("settle_agy_pair", {**receipt, "receipt_id": "proof"})
+            gate.wait()
+            failed = pending.result(timeout=10)
+        with patch("quotapilot.collectors.agy.cli_json", side_effect=subprocess.TimeoutExpired("agy", 3)):
+            failed_again = app.agy_usage()
+        for result in (failed, failed_again):
+            self.assertEqual(result["error"], "timeout")
+            self.assertTrue(all(p["available"] is None and p["updated_at"] is None for p in result["pools"]))
+
+        # 过了来源时间再收到同一份旧读数，不能据此认定其中已经扣过实耗。
+        self.now += timedelta(seconds=30)
+        with patch("quotapilot.collectors.agy.cli_json", return_value=report(updated_at=stamp)):
+            self.assertTrue(app.agy_usage()["ok"])
+        for short, week in ((86, 1), (1, 77)):
+            with self.subTest(short=short, week=week):
+                with self.assertRaisesRegex(ValueError, "^insufficient budget$"):
+                    app.reservation("reserve_agy_pair", {"held_5h": short, "held_week": week})
+        keys = ("antigravity", "antigravity-week")
+        replay = self.pools(app)
+        self.assertEqual([Decimal(replay[k]["available"]) for k in keys], [85, 76])
+        self.assertEqual([Decimal(replay[k]["unreflected_spend"]) for k in keys], [5, 4])
+        # 新读数已经扣款，不能再扣一次。
+        fresh = self.pools(self.ready(app, short=.85, week=.76))
+        self.assertEqual([Decimal(fresh[k]["available"]) for k in keys], [85, 76])
+        self.assertEqual([Decimal(fresh[k]["unreflected_spend"]) for k in keys], [0, 0])
+
     def test_corrupt_pair_legs_cannot_split_or_override_group_state(self):
         event = self.store.reserve_agy_pair("2", "3", "10", "10", reservation_id="safe")
         dirty = json.loads(encode(event))
@@ -412,6 +455,26 @@ class AgyPairReserveTests(Workspace):
             app.reservation("reserve_agy_pair", {"held_5h": "1", "held_week": "1"})
         self.assertFalse(app.budget.path.exists())
         self.assertEqual(self.held(app.budget, "antigravity"), 0)
+
+    def test_pair_expiring_during_journal_replay_writes_nothing(self):
+        self.store.reserve_agy_pair(1, 2, 10, 10, group_id="first")
+        before = self.store.path.read_bytes()
+        deadline = NOW + timedelta(seconds=1)
+        later = deadline + timedelta(hours=1)
+
+        def replay(path):
+            yield from records(path)
+            # 持锁重放真实日志，读完最后一行时恰好跨过某一窗的截止点。
+            self.now = deadline
+
+        for short, week in ((deadline, later), (later, deadline)):
+            with self.subTest(short=short, week=week):
+                self.now = deadline - timedelta(microseconds=1)
+                with patch("quotapilot.paios_contract.records", replay):
+                    with self.assertRaisesRegex(ValueError, "^stale observation$"):
+                        self.store.reserve_agy_pair(1, 2, 10, 10,
+                                                    valid_until_5h=short, valid_until_week=week)
+                self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_ttl_expiry_while_waiting_for_ledger_lock_is_rejected(self):
         from contextlib import contextmanager
