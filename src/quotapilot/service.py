@@ -101,8 +101,12 @@ def _history(path, providers, sources):
                 point = _point(at, row, spec)
             except (TypeError, ValueError, ArithmeticError):
                 continue
-            groups.setdefault(key, []).append(point)
-    return {key: sorted(rows, key=lambda row: row["at"])[-24:] for key, rows in groups.items()}
+            # 截取最近 24 点前按池去重。同一时刻若有不同读数，按各自最后出现的顺序保留。
+            points = groups.setdefault(key, {})
+            identity = (at, point["remaining_pct"], point["remaining"])
+            points.pop(identity, None)
+            points[identity] = point
+    return {key: sorted(points.values(), key=lambda row: row["at"])[-24:] for key, points in groups.items()}
 
 
 def label(value):
