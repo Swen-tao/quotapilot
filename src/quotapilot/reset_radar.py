@@ -1,10 +1,13 @@
 """外部重置预告、个人重置卡与不滚存额度的统一时间线。"""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta, timezone
 import hashlib
+import math
+import re
 from urllib.parse import urlsplit
 
-from .models import instant, iso, now_bj
+from .models import BJ, instant, iso, now_bj
 from .transport import diagnostic, fetch
 
 URL = "https://aihot.news/api/v1/codex-resets"
@@ -21,6 +24,80 @@ TIME_KEYS = ("reset_at", "resetAt", "resetsAt", "resets_at", "scheduledAt", "sch
 
 
 INACTIVE = {"cancelled", "canceled", "expired", "completed"}
+
+# 公告中的 CST 约定为中国标准时间。PST、PDT 始终表示固定偏移，只有 PT 按日期选择。
+_ZONES = {"PST": timezone(timedelta(hours=-8)), "PDT": timezone(timedelta(hours=-7)),
+          "UTC": UTC, "GMT": UTC, "Z": UTC, "BJ": BJ, "BJT": BJ, "CST": BJ}
+_RESET_TIME = re.compile(
+    r"(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?)"
+    r"\s*([A-Z]+|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?", re.ASCII)
+
+
+def _pacific_zone(local):
+    """按现行美国太平洋规则解释当地钟面时间，跳过或重复的小时不猜测。"""
+    def sunday(month, first_day):
+        start = datetime(local.year, month, first_day, 2)
+        return start + timedelta(days=(6 - start.weekday()) % 7)
+
+    spring, autumn = sunday(3, 8), sunday(11, 1)
+    hour = timedelta(hours=1)
+    if spring <= local < spring + hour:
+        raise ValueError("PT 春季跳时，该时间不存在，请核对公告并指定 PST 或 PDT")
+    if autumn - hour <= local < autumn:
+        raise ValueError("PT 秋季回拨，该时间出现两次，请指定 PST 或 PDT")
+    return "PDT" if spring < local < autumn else "PST"
+
+
+def _reset_instant(value):
+    if isinstance(value, str):
+        value = value.strip().upper()
+        if re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", value):
+            value = float(value)
+    if type(value) in (int, float):
+        if not math.isfinite(value):
+            raise ValueError("Unix 时间戳必须是有限数值")
+        delta = timedelta(milliseconds=value) if abs(value) > 10**11 else timedelta(seconds=value)
+        return datetime(1970, 1, 1, tzinfo=UTC) + delta, "UTC", "UTC"
+    if not isinstance(value, str):
+        raise ValueError("重置时间须为带时区的字符串或 Unix 时间戳，不接受布尔值")
+
+    match = _RESET_TIME.fullmatch(value)
+    if not match:
+        raise ValueError("重置时间格式或偏移无效，例如 2026-12-26 10:00 PST")
+    stamp, source = match.groups()
+    if not source:
+        raise ValueError("重置时间缺少时区")
+    try:
+        if source.startswith(("+", "-")):
+            return datetime.fromisoformat(stamp + source), source, source
+        local = datetime.fromisoformat(stamp)
+    except ValueError as error:
+        raise ValueError("重置日期或时间无效") from error
+    zone = _pacific_zone(local) if source == "PT" else source
+    if zone not in _ZONES:
+        raise ValueError("不支持的重置时区")
+    return local.replace(tzinfo=_ZONES[zone]), source, zone
+
+
+def convert_reset_time_to_bj(value):
+    """离线换算公告时间，同一时刻分别按 PST、PDT、UTC 和北京时间展示。
+
+    接受显式时区或 ISO 偏移。Unix 时间戳按 UTC 解释，绝对值大于 10**11 时按毫秒。
+    此入口只用于人工核对，不改变雷达对上游无时区时间的既有处理。
+    """
+    def display(dt):
+        return dt.replace(tzinfo=None).isoformat(sep=" ")
+
+    try:
+        at, source, zone = _reset_instant(value)
+        bj, utc = at.astimezone(BJ), at.astimezone(UTC)
+        comparison = " / ".join(f"{display(at.astimezone(_ZONES[name]))} {name}"
+                                for name in ("PST", "PDT", "UTC"))
+    except OverflowError as error:
+        raise ValueError("重置时间超出可换算范围") from error
+    return {"bj_iso": bj.isoformat(), "bj_text": display(bj), "utc_iso": utc.isoformat(),
+            "source_tz": source, "resolved_tz": zone,
+            "comparison": f"{comparison} → {display(bj)} 北京时间"}
 
 
 def _text(value, limit=96):

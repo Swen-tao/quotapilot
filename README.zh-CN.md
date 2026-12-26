@@ -29,6 +29,25 @@ macOS 或 Linux 可执行 `PYTHONPATH=src python3 -B -m quotapilot serve`。如�
 
 采集超时、读数缺失、过期或超出校准有效期时，状态为 `stale_unknown`。有余额但没有额度上限时，可展示余额，百分比仍未知。重置雷达会列出未来 24 小时内的预告和重置卡。额度未知时只提示核实，额度有效时才推荐冲刺待办。实际重置资格以个人账号为准。
 
+## 离线核对重置时间
+
+设置 `PYTHONPATH=src` 后，可在 Python 中直接换算公告时间。以下用合成的 Tibo 重置窗口演示，起止时间均为示例。
+
+```python
+from quotapilot.reset_radar import convert_reset_time_to_bj
+
+start = convert_reset_time_to_bj("2026-12-26 10:00 PST")
+end = convert_reset_time_to_bj("2026-12-26 19:00 UTC")
+print(start["comparison"])
+# 2026-12-26 10:00:00 PST / 2026-12-26 11:00:00 PDT / 2026-12-26 18:00:00 UTC → 2026-12-27 02:00:00 北京时间
+print(start["bj_text"], end["bj_text"])
+# 2026-12-27 02:00:00 2026-12-27 03:00:00
+```
+
+`bj_iso` 和 `utc_iso` 带显式偏移。`source_tz` 保留来源标识，`resolved_tz` 给出 `PT` 实际采用的 `PST` 或 `PDT`。对照行中的两种太平洋时间分别按 UTC−8 和 UTC−7 表示同一时刻。`PT` 采用现行美国规则，3 月第二个周日 02 时跳到 03 时，11 月第一个周日 02 时回到 01 时。遇到不存在或重复的时间会抛出 `ValueError`，请核对原公告的偏移。
+
+也接受 `UTC`、`GMT`、`Z`、带偏移的 ISO 8601 时间和 Unix 时间戳（绝对值大于 `10**11` 按毫秒，否则按秒）。`BJ`、`BJT`、`CST` 均按北京时间解释。若公告中的 `CST` 指北美中部标准时间，请写明 `-06:00`。无时区的日期时间会被拒绝。此函数不读取本机配置，也不改变雷达的解析方式。
+
 ## 本机配置与数据
 
 1. 首次配置可执行 `Copy-Item -LiteralPath config.example.json -Destination config.local.json`，已有本地配置时请直接编辑。也可以在子命令前后传 `--config path/to/config.local.json`。修改配置后重启服务。
@@ -64,9 +83,9 @@ Windows 下执行 `.\scripts\install-nightly-task.ps1 -DryRun` 预演安装。�
 powershell.exe -STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\scripts\tray.ps1 -Port 8765
 ```
 
-- **状态变色图标与悬停摘要**：右下角圆环图标随全站状态实时变色（青=健康 / 紫=富余 / 橙=紧急冲刺或即将续费 / 红=偏紧 / 灰=离线），鼠标悬停即可查看各家剩余额度摘要。
-- **左键单击 Mini HUD**：在任务栏上方弹出深色圆角 WPF 悬浮卡片，展示官方重置预告条、各主力池进度条与倒计时、本地安全阀与待校准汇总，以及异步「刷新」和「打开驾驶舱」按钮；点击外部或按 `Esc` 自动收起。
-- **独立桌面窗口**：从托盘右键菜单或悬浮卡点「打开驾驶舱」，会自动用 Chrome / Edge 的 `--app=http://127.0.0.1:8765 --window-size=1360,880` 无地址栏独立窗口打开（也可在浏览器菜单选择“安装为应用”或创建同名桌面快捷方式并固定到任务栏）。
+- **托盘图标**用青色表示健康或富余，橙色表示紧急冲刺，靛蓝表示即将续费，红色表示偏紧或离线，其他状态显示灰色。鼠标悬停可查看各家剩余额度摘要。
+- **左键单击托盘图标**打开 Mini HUD，查看重置预告、主力池进度条与倒计时、本地安全阀与待校准汇总。色条表示剩余额度，竖标表示剩余账期。点击「刷新」可异步更新，点击外部或按 `Esc` 收起。
+- 在托盘右键菜单点**「打开独立配额台窗口」**，或在悬浮卡点**「打开配额台」**，会自动用 Chrome / Edge 的 `--app=http://127.0.0.1:8765 --window-size=1360,880` 打开无地址栏独立窗口。也可在浏览器菜单选择“安装为应用”或创建同名桌面快捷方式并固定到任务栏。
 - **登录自启提示**：若后端服务已由 Windows 计划任务或其他方式托管，启动托盘时加上 `-NoSpawnServer`（避免重复拉起或退出时误停服务）；通过计划任务启动时务必带上 `-STA`。
 
 ## 离线复验

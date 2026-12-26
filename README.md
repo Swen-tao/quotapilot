@@ -29,6 +29,8 @@ On macOS or Linux use `PYTHONPATH=src python3 -B -m quotapilot serve`. To instal
 
 A stale or failed observation gives `stale_unknown` with null measurements. A known cash balance can have an unknown percentage until a capacity is supplied. The advisor withholds stale, tight, unavailable or ineligible pools and does not spend money. Reset announcements and expiring credits can raise a surge alert. Verify eligibility before using a suggested backlog item.
 
+For an offline time check, import `convert_reset_time_to_bj` from `quotapilot.reset_radar`. For example, `convert_reset_time_to_bj("2026-12-26 10:00 PST")["bj_iso"]` returns `2026-12-27T02:00:00+08:00`. Use `comparison` to see that instant in PST, PDT, UTC and Beijing time. `CST` means China Standard Time. For skipped or repeated hours under current US Pacific rules, `PT` raises `ValueError`. Check the announcement for an explicit offset.
+
 ## Local data and permissions
 
 The fallback `config.example.json` is read-only. The bundled example starts with external access disabled and no invented readings. To configure private sources, copy it to `config.local.json` once, edit that file and restart. An explicit `--config path/to/config.local.json` works before or after a subcommand. Each configuration directory shares its own `data/`. Use separate directories to isolate profiles.
@@ -64,7 +66,7 @@ For quick glance access without keeping a browser tab open, launch the zero-depe
 powershell.exe -STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\scripts\tray.ps1 -Port 8765
 ```
 
-- **Status-colored tray icon & hover tooltip**: The ring icon reflects overall status (cyan = healthy, purple = surplus, amber = surge / renewal due, rose = tight, slate = offline), and hovering shows a compact quota summary.
+- The **tray icon** uses teal for healthy or surplus, amber for surge, indigo for renewal due, red for tight or offline, and gray for other states. Hover for a compact quota summary.
 - **Left-click Mini HUD**: Opens a frameless rounded dark WPF popup anchored above the taskbar with any upcoming radar reset notice, per-pool progress bars and countdowns, local guardrail summary, an async **Refresh** button, and an **Open Dashboard** button. Click outside or press `Esc` to dismiss.
 - **Standalone app window**: Right-clicking the tray icon (or clicking **Open Dashboard**) opens Chrome or Edge in `--app=http://127.0.0.1:8765 --window-size=1360,880` mode with no address bar or tabs. You can also install the site as an app from the browser menu or pin a desktop shortcut using the same flags.
 - **Autostart**: When the server is already managed by Task Scheduler or another service, pass `-NoSpawnServer` so the tray attaches without starting or stopping the server. Pass `-STA` whenever launching from Task Scheduler.
