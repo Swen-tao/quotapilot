@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, timedelta
 from decimal import Decimal
+from random import Random
 from threading import Barrier
 
 from quotapilot.models import instant, iso
@@ -17,6 +18,26 @@ class KeepReplayTests(Workspace):
     def setUp(self):
         super().setUp()
         self.store = BudgetReservationStore(self.root, lambda: self.now)
+
+    def test_review_and_settlement_cutoff_survive_calendar_rollovers(self):
+        for day, cutoff in (("2027-12-31", "2028-01-01"), ("2028-02-28", "2028-02-29"),
+                            ("2028-02-29", "2028-03-01"), ("2100-02-28", "2100-03-01")):
+            with self.subTest(day=day):
+                self.now = instant(day)
+                self.store.reserve(day, 3, 10, reservation_id=day)
+                self.now = instant(cutoff) - timedelta(microseconds=1)
+                self.store.reserve(day, 2, 10, reservation_id="open-" + day)
+                self.assertEqual(self.store.sweep_overdue(), [])
+                self.now += timedelta(microseconds=1)
+                review = self.store.sweep_overdue()
+                self.assertEqual([(r["reservation_id"], r["status"]) for r in review], [(day, "REVIEW_24H")])
+                self.assertEqual(exposure(self.store.entries(), day), (5, 0))
+                self.store.settle(day, "2.75", "receipt-" + day)
+                entries = BudgetReservationStore(self.root, lambda: self.now).entries()
+                for us, spent in ((1, "0"), (-1, "2.75"), (0, "2.75")):
+                    observed = (self.now + timedelta(microseconds=us)).astimezone(UTC)
+                    self.assertEqual(exposure(entries, day, observed.isoformat()), (2, Decimal(spent)))
+                self.store.release_unsubmitted("open-" + day, never_dispatched=True, egress_sealed=True)
 
     def test_concurrent_readers_only_see_complete_committed_prefixes(self):
         # 每轮两个写者、两个读者同时起跑，下一轮须等本轮的四次操作都完成。
@@ -114,6 +135,55 @@ class KeepReplayTests(Workspace):
 
 
 class ResetWindowTests(Workspace):
+    def test_fast_source_clock_cannot_restore_spent_capacity_after_new_year(self):
+        self.now = instant("2027-12-31T23:59:50+08:00")
+        app = self.app(receipts={"proof": {"reservation_id": "job", "actual": "5"}})
+        stamp = "2027-12-31T16:00:20Z"
+        report = app.ingest("codex", {"remaining_pct": 80, "updated_at": stamp})
+        self.assertNotIn("ledger_observed_at", report)
+        app.reservation("reserve", {"provider": "codex", "held": 5, "reservation_id": "job"})
+        self.now += timedelta(seconds=10)
+        app.reservation("settle", {"reservation_id": "job", "actual": 5, "receipt_id": "proof"})
+        # 跨过核销时间和来源时间，未采到新读数前均不能多预占。
+        for seconds in (0, 1, 20):
+            self.now += timedelta(seconds=seconds)
+            pool = app.dashboard()["pools"][0]
+            self.assertEqual(pool["updated_at"], iso(stamp))
+            with self.subTest(now=self.now):
+                self.assertEqual((pool["unreflected_spend"], Decimal(pool["available"])), ("5", 75))
+        with self.assertRaisesRegex(ValueError, "insufficient budget"):
+            app.reservation("reserve", {"provider": "codex", "held": 76})
+        # 重放同一来源时间的读数也不能移动分界。
+        app.ingest("codex", {"remaining_pct": 80, "updated_at": stamp})
+        self.assertEqual(Decimal(app.dashboard()["pools"][0]["available"]), 75)
+        with self.assertRaisesRegex(ValueError, "insufficient budget"):
+            app.reservation("reserve", {"provider": "codex", "held": 76})
+        app.ingest("codex", {"remaining_pct": 75})
+        pool = app.dashboard()["pools"][0]
+        self.assertEqual((pool["unreflected_spend"], Decimal(pool["available"])), ("0", 75))
+
+    def test_single_pool_rechecks_reset_when_ledger_clock_reaches_leap_day(self):
+        reset = instant("2028-02-28T16:00:00Z")
+        self.now = reset - timedelta(microseconds=1)
+        app = self.app()
+        app.ingest("codex", {"remaining_pct": 80, "reset_at": iso(reset)})
+        # 仪表盘取数时尚有效，账本拿到锁时恰好到点。
+        app.budget.clock = lambda: reset
+        with self.assertRaisesRegex(ValueError, "stale observation"):
+            app.reservation("reserve", {"provider": "codex", "held": 1})
+        self.assertFalse(app.budget.path.exists())
+
+    def test_default_ttl_includes_exact_day_but_not_next_microsecond(self):
+        self.now = instant("2028-02-29T00:00:00+08:00")
+        app = self.app()
+        app.ingest("codex", {"remaining_pct": 80})
+        self.now = instant("2028-03-01T00:00:00+08:00")
+        app.reservation("reserve", {"provider": "codex", "held": 1})
+        app.budget.clock = lambda: self.now + timedelta(microseconds=1)
+        with self.assertRaisesRegex(ValueError, "stale observation"):
+            app.reservation("reserve", {"provider": "codex", "held": 1})
+        self.assertEqual(len(list(records(app.budget.path))), 1)
+
     def check_reset_window(self, start, end, hours):
         # 当地中午到次日中午。拉长读数 TTL，保证到点失效只由重置触发。
         start_utc = convert_reset_time_to_bj(start)["utc_iso"]
@@ -176,6 +246,53 @@ class ResetWindowTests(Workspace):
 
 
 class SnapshotReplayTests(Workspace):
+    def test_equivalent_decimal_replay_keeps_last_format_and_distinct_values(self):
+        app = self.app([{"id": "cash", "name": "Balance", "kind": "api_cash", "unit": "CNY"}])
+        for value in ("6.5", "6.500000000001", "6.50"):
+            app.ingest("cash", {"remaining": value})
+        self.assertEqual([p["remaining"] for p in app.dashboard()["history"]["cash"]],
+                         ["6.500000000001", "6.50"])
+
+    def test_implicit_and_explicit_default_replay_as_one_pool(self):
+        app = self.app()
+        app.save_provider({"pool": "default"}, "codex")
+        app.ingest("codex", {"remaining_pct": 80})
+        app.save_provider({"pool": None}, "codex")
+        app.ingest("codex", {"remaining_pct": 50})
+        self.assertEqual([p["remaining_pct"] for p in app.dashboard()["history"]["codex"]], [80, 50])
+
+    def test_replaying_implicit_default_pool_cannot_mix_with_weekly(self):
+        app = self.app()
+        app.ingest("codex", {"remaining_pct": 80})
+        old = (app.data / "snapshots.jsonl").read_bytes()
+        app.save_provider({"pool": "weekly"}, "codex")
+        app.ingest("codex", {"remaining_pct": 50})
+        with (app.data / "snapshots.jsonl").open("ab") as out:
+            out.write(old)
+        self.assertEqual([p["remaining_pct"] for p in app.dashboard()["history"]["codex"]], [50])
+
+    def test_last_24_is_invariant_under_shuffled_calendar_replays(self):
+        app = self.app()
+        app.ingest("codex", {"remaining_pct": 42})
+        path = app.data / "snapshots.jsonl"
+        rng = Random(20280229)
+        for midnight in ("2028-01-01", "2028-02-29", "2028-03-01"):
+            boundary = instant(midnight)
+            times = [boundary + timedelta(milliseconds=n * 125) for n in range(-16, 16)]
+            expected = [(iso(at), i) for i, at in enumerate(times)][-24:]
+            # 每个时刻用两个偏移和毫秒时间戳各重放一次，期望值只取自原始时间轴。
+            lines = [(encode({"at": stamp, "readings": {"codex": {"remaining_pct": i}}}) + "\n").encode()
+                     for i, at in enumerate(times)
+                     for stamp in (iso(at), at.astimezone(UTC).isoformat(), int(at.timestamp() * 1000))]
+            for trial in range(5):
+                with self.subTest(midnight=midnight, trial=trial):
+                    rng.shuffle(lines)
+                    path.write_bytes(b"".join(lines))
+                    dash = app.dashboard()
+                    self.assertEqual([(p["at"], p["remaining_pct"]) for p in dash["history"]["codex"]],
+                                     expected)
+                    self.assertEqual(dash["pools"][0]["remaining_pct"], 42)
+
     def test_duplicates_do_not_displace_older_points_from_last_24(self):
         app = self.app()
         app.ingest("codex", {"remaining_pct": 70})

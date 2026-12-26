@@ -12,7 +12,7 @@ from .health_engine import evaluate, overview
 from .models import LEDGERS, MANUAL, amount, identifier, instant, iso, now_bj, percent, validate_reading
 from .notifier import notify
 from .paios_contract import BudgetReservationStore, _resolve_pair_id, exposure, recommend_dispatch
-from .reset_radar import refresh_radar, surge_plan, upcoming
+from .reset_radar import radar_timeline, refresh_radar, surge_plan, upcoming
 from .storage import append, locked, read_json, write_json
 from .token_usage import TokenUsage
 
@@ -92,8 +92,9 @@ def _history(path, providers, sources):
             if source.get("type") == "agy_usage" and not _agy_reading(row, current, source):
                 continue
             spec = specs.get(key, current)
-            if not isinstance(spec, dict) or any(
-                    k in spec and spec[k] != current.get(k) for k in ("kind", "pool", "unit")):
+            if not isinstance(spec, dict) or spec.get("pool", "default") != current.get("pool", "default"):
+                continue
+            if any(k in spec and spec[k] != current.get(k) for k in ("kind", "unit")):
                 continue
             if row.get("unit") and current.get("unit") and row["unit"] != current["unit"]:
                 continue
@@ -103,7 +104,9 @@ def _history(path, providers, sources):
                 continue
             # 截取最近 24 点前按池去重。同一时刻若有不同读数，按各自最后出现的顺序保留。
             points = groups.setdefault(key, {})
-            identity = (at, point["remaining_pct"], point["remaining"])
+            # 等值金额按十进制去重，输出保留最后一次观测的精度。
+            balance = Decimal(point["remaining"]) if point["remaining"] is not None else None
+            identity = (at, point["remaining_pct"], balance)
             points.pop(identity, None)
             points[identity] = point
     return {key: sorted(points.values(), key=lambda row: row["at"])[-24:] for key, points in groups.items()}
@@ -244,7 +247,17 @@ class Service:
             return result
 
     def _persist(self, state, rows, now):
-        state.setdefault("readings", {}).update(rows)
+        # 来源时钟可能略快。核销分界固定在采样时，不能随每次读取向前移动。
+        readings = state.setdefault("readings", {})
+        for key, row in rows.items():
+            if row.get("updated_at") and not row.get("error"):
+                previous = readings.get(key, {})
+                same = (previous.get("source") == row.get("source")
+                        and previous.get("updated_at") == row["updated_at"])
+                sampled = self._exposure_observed_at(previous if same else row, row["updated_at"], now)
+                if row.get("agy_sample") or sampled != row["updated_at"]:
+                    rows[key] = {**row, "ledger_observed_at": sampled}
+        readings.update(rows)
         if rows:
             providers = self._providers(state)
             pools = {key: {k: v for k, v in providers[key].items()
@@ -300,9 +313,6 @@ class Service:
                 source = self.sources[providers[key]["source"]]
                 row.update(agy_group=source.get("group", "gemini"), agy_window=providers[key]["pool"],
                            agy_sample=sample)
-                if row.get("updated_at"):
-                    sampled = iso(now) if instant(row["updated_at"]) > instant(now) else row["updated_at"]
-                    row["ledger_observed_at"] = sampled
             rows.update(readings)
         return rows
 
@@ -368,9 +378,9 @@ class Service:
         state = self._read()
         providers = self._providers(state)
         cache = state.get("radar", {})
-        cards = self._cards(state)
+        cards = [{**card, "at": iso(card["at"])} for card in self._cards(state)]
         enabled = self.external and self.config.get("radar", {}).get("enabled")
-        feed = cache.get("events", []) if enabled else []
+        feed, feeds = radar_timeline(cache, now) if enabled else ([], [])
         fresh = not cache.get("error") and cache.get("updated_at") and (
             now - instant(cache["updated_at"])).total_seconds() <= 86400
         events = upcoming(cards + (feed if fresh else []), now)
@@ -436,10 +446,10 @@ class Service:
                 "providers": [{k: v for k, v in spec.items() if k in EDITABLE or k == "id"}
                               for spec in providers.values()],
                 "pools": pools, "ledgers": overview(pools), "cards": cards,
-                "alerts": sorted(alerts, key=lambda item: item["seconds"]),
+                "alerts": sorted(alerts, key=lambda item: instant(item["at"])),
                 "history": _history(self.data / "snapshots.jsonl", providers, self.sources),
                 "radar": {"events": feed, "updated_at": cache.get("updated_at"), "error": cache.get("error"),
-                          "feeds": cache.get("feeds", []) if enabled else [],
+                          "feeds": feeds,
                           "monitor": cache.get("monitor") if enabled else None,
                           "outage": cache.get("outage") if enabled else None,
                           "recent": cache.get("recent", []) if enabled else [],
@@ -564,10 +574,14 @@ class Service:
                     raise PermissionError("cash denied")
                 if fields.get("unit", pool["unit"]) != pool["unit"]:
                     raise ValueError("unit mismatch")
-                row = self._read().get("readings", {}).get(key, {})
-                return self.budget.reserve(key, fields["held"], pool["remaining"], unit=pool["unit"],
-                                           observed_at=self._exposure_observed_at(row, pool["updated_at"]),
-                                           reservation_id=fields.get("reservation_id"))
+                state = self._read()
+                row = state.get("readings", {}).get(key, {})
+                spec = self._providers(state)[key]
+                return self.budget._reserve(
+                    key, fields["held"], pool["remaining"], unit=pool["unit"],
+                    observed_at=self._exposure_observed_at(row, pool["updated_at"]),
+                    reservation_id=fields.get("reservation_id"),
+                    valid_at=lambda at: evaluate(spec, row, at)["remaining"] is not None)
         if action == "reserve_agy_pair":
             return self._reserve_agy_pair(fields)
         if action == "release_unsubmitted":

@@ -3,8 +3,8 @@ import hmac
 import json
 from datetime import timedelta
 
-from quotapilot.models import iso
-from quotapilot.reset_radar import parse_resets
+from quotapilot.models import instant, iso
+from quotapilot.reset_radar import parse_resets, upcoming
 from quotapilot.storage import records
 from support import NOW, Workspace, endpoint
 
@@ -13,6 +13,93 @@ FEED = {"data":{"pending":[{"id":"ann-1","scheduledAt":iso(NOW+timedelta(hours=1
 
 
 class RadarTests(Workspace):
+    def test_cross_year_alerts_sort_by_instant_even_with_equal_whole_seconds(self):
+        self.now = instant("2027-12-31T23:59:58.500+08:00")
+        app = self.app([{"id": key, "name": key, "kind": "subscription"} for key in ("a", "b")])
+        later = app.card({"provider": "a", "title": "Later", "at": "2027-12-31T16:00:00.100Z"})
+        earlier = app.card({"provider": "b", "title": "Earlier", "at": "2027-12-31T23:59:59.900+08:00"})
+        for source, events in (("timeline", upcoming([later, earlier], self.now)),
+                               ("dashboard", app.dashboard()["alerts"])):
+            with self.subTest(source=source):
+                self.assertEqual([(e["title"], e["seconds"]) for e in events], [("Earlier", 1), ("Later", 1)])
+
+    def test_config_card_and_dry_runs_show_beijing_year(self):
+        self.now = instant("2027-12-31T23:30:00+08:00")
+        app = self.app(reset_cards=[{"id": "jan", "provider": "codex", "title": "Reset",
+                                    "at": "2027-12-31T16:00:00Z"}])
+        for urgent in (False, True):
+            with self.subTest(urgent=urgent):
+                self.assertIn("Reset（2028-01-01 00:00）", app.digest(urgent=urgent)[0]["text"])
+        self.assertEqual(app.dashboard()["cards"][0]["at"], "2028-01-01T00:00:00+08:00")
+
+    def test_leap_day_window_is_open_at_now_and_closed_at_24_hours(self):
+        self.now = instant("2028-02-28T16:00:00Z")
+        offsets = (0, 1, 86_400_000_000, 86_400_000_001)
+        events = [{"id": n, "at": iso(self.now + timedelta(microseconds=n))} for n in reversed(offsets)]
+        self.assertEqual([e["id"] for e in upcoming(events, self.now)], [1, 86_400_000_000])
+
+    def test_invalid_century_leap_card_can_still_be_deleted(self):
+        app = self.app(reset_cards=[{"id": "bad", "provider": "codex", "at": "2100-02-29"}])
+        self.assertEqual(app.card(delete="bad"), {"deleted": "bad"})
+        self.assertEqual(app.dashboard()["cards"], [])
+
+    def test_anonymous_window_keeps_same_notification_id_when_start_passes(self):
+        start = instant("2028-02-29")
+        feed = {"schemaVersion": 1, "events": [
+            {"schedule": {"from": iso(start), "through": iso(start + timedelta(hours=1))}}]}
+        before = parse_resets(feed, now=start - timedelta(microseconds=1))[0]
+        during = parse_resets(feed, now=start)[0]
+        self.assertEqual(before["id"], during["id"])
+        self.assertNotIn("_through", before)
+        self.assertEqual(during["at"], "2028-02-29T01:00:00+08:00")
+
+    def check_cached_window(self, field, start, end, multi):
+        self.now = instant(start) - timedelta(minutes=11)
+        aliases = (("from", "through"), ("startAt", "endAt"), ("startsAt", "endsAt"))
+        payload = {"schemaVersion": 1, "events": [
+            {"id": left, field: {left: start, right: end, "internal": "discard-me"}}
+            for left, right in aliases]}
+        seen = []
+
+        def serve(path, headers, body):
+            seen.append(headers.get("If-None-Match"))
+            if len(seen) == 2:
+                return 304, None, {}
+            return 200, payload, {"ETag": '"window"'}
+
+        with endpoint(serve) as url:
+            config = {"feeds": [{"id": "codex", "url": url}]} if multi else {"url": url}
+            app = self.app(external=True, radar={"enabled": True, **config})
+            first = app.refresh(radar_only=True)["alerts"]
+            self.assertEqual([a["at"] for a in first], [iso(start)] * len(aliases))
+            self.assertFalse(any("_through" in a for a in first))
+            self.now = instant(start)
+            cached = app.dashboard()
+            revalidated = app.refresh(radar_only=True)
+            fresh = app.refresh(radar_only=True, radar_min_interval=0)
+        self.assertEqual(seen, [None, '"window"', '"window"'])
+        self.assertEqual([(a["id"], a["at"], a["seconds"]) for a in fresh["alerts"]],
+                         [(a["id"], iso(end), 3600) for a in first])
+        for source, dash in (("cache", cached), ("304", revalidated)):
+            with self.subTest(source=source):
+                self.assertEqual(dash["alerts"], fresh["alerts"])
+                self.assertEqual(dash["radar"]["events"], fresh["radar"]["events"])
+                if multi:
+                    self.assertEqual(dash["radar"]["feeds"][0]["event_count"], len(aliases))
+        self.assertNotIn("discard-me", app.state.read_text("utf-8"))
+        self.now = instant(end)
+        ended = app.dashboard()
+        self.assertEqual(ended["alerts"], [])
+        self.assertEqual(ended["radar"]["events"], [])
+        if multi:
+            self.assertEqual(ended["radar"]["feeds"][0]["event_count"], 0)
+
+    def test_cached_schedule_keeps_through_across_year(self):
+        self.check_cached_window("schedule", "2027-12-31T16:00:00Z", "2028-01-01T01:00:00+08:00", False)
+
+    def test_multi_feed_estimate_keeps_through_on_leap_day(self):
+        self.check_cached_window("estimate", "2028-02-29T00:00:00+08:00", "2028-02-28T17:00:00Z", True)
+
     def test_heterogeneous_feed_cache_revalidation_and_fail_closed(self):
         self.assertEqual([row["at"] for row in parse_resets(FEED)], [iso(NOW), iso(NOW+timedelta(hours=12))])
         seen = []

@@ -135,16 +135,21 @@ def _future(event, now):
         value = event.get(key)
         if value is None:
             continue
-        if isinstance(value, dict):
-            values = (value.get(k) for k in ("from", "startAt", "startsAt", *TIME_KEYS,
-                                             "through", "endAt", "endsAt"))
-        else:
-            values = (value,)
-        for item in values:
-            at = _date(item)
+        if not isinstance(value, dict):
+            at = _date(value)
             if at and instant(at) > now:
-                return at
-    return None
+                return at, None
+            continue
+        starts = [_date(value[k]) for k in ("from", "startAt", "startsAt", *TIME_KEYS) if k in value]
+        ends = (_date(value[k]) for k in ("through", "endAt", "endsAt") if k in value)
+        at = next((t for t in starts if t and instant(t) > now), None)
+        through = next((t for t in ends if t and instant(t) > now), None)
+        if at:
+            return at, through if through and instant(through) >= instant(at) else None
+        if through:
+            # 窗口已开始时仍以起点标识无 ID 公告，避免同一窗口重复通知。
+            return next((t for t in starts if t), through), through
+    return None, None
 
 
 def _event(node, provider, at, title=None, feed=None):
@@ -169,9 +174,11 @@ def _official(payload, provider, now, label=None):
             continue
         status = _text(row.get("status"), 32).lower()
         title = _text(row.get("title"), 160) or _text(row.get("displayLabel")) or f"{feed_label} · AIHOT"
-        at = _future(row, now) if status not in INACTIVE else None
+        at, through = _future(row, now) if status not in INACTIVE else (None, None)
         if at:
             event = _event(row, provider, at, title, feed=feed_label)
+            if through:
+                event["_through"] = through
             events[event["id"]] = event
             continue
         occurred = _date(row.get("occurredOn"))
@@ -221,11 +228,11 @@ def _official(payload, provider, now, label=None):
             "outage": outage, "recent": recent[:6], "signals": signals[:4]}
 
 
-def parse_radar(payload, provider="codex", now=None, label=None):
+def _parse_radar(payload, provider, now, label):
     if isinstance(payload, dict) and (payload.get("error") or payload.get("ok") is False):
         raise ValueError("feed error")
     if isinstance(payload, dict) and payload.get("schemaVersion") == 1 and "events" in payload:
-        return _official(payload, provider, now or now_bj(), label=label)
+        return _official(payload, provider, now, label=label)
     events = {}
 
     def visit(node):
@@ -259,6 +266,28 @@ def parse_radar(payload, provider="codex", now=None, label=None):
     return {"events": sorted(events.values(), key=lambda item: item["at"])}
 
 
+def _current_events(cache, now):
+    """在读缓存时推进窗口，304 复验也不会丢掉尚未到达的终点。"""
+    events = []
+    for event in cache.get("events", []):
+        if "_through" in event:
+            event = event.copy()
+            through = event.pop("_through")
+            if instant(through) <= now:
+                continue
+            if instant(event["at"]) <= now:
+                event["at"] = through
+        events.append(event)
+    return sorted(events, key=lambda item: item["at"])
+
+
+def parse_radar(payload, provider="codex", now=None, label=None):
+    now = now or now_bj()
+    summary = _parse_radar(payload, provider, now, label)
+    summary["events"] = _current_events(summary, now)
+    return summary
+
+
 def parse_resets(payload, provider="codex", now=None):
     return parse_radar(payload, provider, now)["events"]
 
@@ -274,7 +303,7 @@ def _refresh_one(spec, cache, now, default_timeout=6, min_interval=600):
         if data is None and (not cache.get("etag") or not etag):
             raise ValueError("missing cache")
         summary = ({k: cache[k] for k in ("events", "monitor", "outage", "recent", "signals") if k in cache}
-                   if data is None else parse_radar(data, spec.get("provider", "codex"), now, label=spec.get("label")))
+                   if data is None else _parse_radar(data, spec.get("provider", "codex"), now, spec.get("label")))
         return {**summary, "etag": etag, "checked_at": iso(now), "updated_at": iso(now)}
     except Exception as error:
         return {**cache, "checked_at": iso(now), "error": diagnostic(error)}
@@ -300,8 +329,8 @@ def _aggregate_feeds(specs, caches, now):
             updated_times.append(item["updated_at"])
         elif err:
             errors.append(err)
-        if fresh:
-            events.extend(item.get("events", []))
+        feed_events = _current_events(item, now) if fresh else []
+        events.extend(feed_events)
         feed_recent = item.get("recent", [])[:6]
         feed_signals = item.get("signals", [])[:4]
         recent.extend(feed_recent)
@@ -328,7 +357,7 @@ def _aggregate_feeds(specs, caches, now):
             "updated_at": item.get("updated_at"), "error": err,
             "monitor": mon, "outage": item.get("outage"),
             "latest_on": latest_on,
-            "event_count": len(item.get("events", [])) if fresh else 0,
+            "event_count": len(feed_events),
             "recent_count": len(item.get("recent", [])),
         })
     events.sort(key=lambda item: item["at"])
@@ -354,6 +383,14 @@ def _aggregate_feeds(specs, caches, now):
     if ok_count == 0 and errors:
         result["error"] = errors[0]
     return result
+
+
+def radar_timeline(cache, now):
+    # 读盘时复用分源聚合逻辑，保证窗口结束后列表和分源计数同步，不改写缓存。
+    if cache.get("feed_caches") and cache.get("feeds"):
+        view = _aggregate_feeds(cache["feeds"], cache["feed_caches"], now)
+        return view["events"], view["feeds"]
+    return _current_events(cache, now), cache.get("feeds", [])
 
 
 def refresh_radar(config, cache, now, min_interval=None):
@@ -385,7 +422,7 @@ def upcoming(events, now):
         seconds = (instant(event["at"]) - now).total_seconds()
         if 0 < seconds <= 86400:
             result.append({**event, "seconds": int(seconds)})
-    return sorted(result, key=lambda item: item["seconds"])
+    return sorted(result, key=lambda item: instant(item["at"]))
 
 
 def surge_plan(pool, backlog):

@@ -1,11 +1,28 @@
 """重置公告的离线换算和雷达兼容性。"""
 
 import unittest
+from calendar import isleap
 
 from quotapilot.reset_radar import convert_reset_time_to_bj, parse_radar, parse_resets
 
 
 class ResetTimeTests(unittest.TestCase):
+    def test_beijing_midnight_over_a_gregorian_cycle(self):
+        # 400 年覆盖世纪平年、世纪闰年以及它们前后的跨年。
+        for year in range(2000, 2400):
+            with self.subTest(year=year):
+                next_day = "02-29" if isleap(year) else "03-01"
+                stamp = convert_reset_time_to_bj(f"{year}-02-28T16:00:00Z")
+                self.assertEqual(stamp["bj_iso"], f"{year}-{next_day}T00:00:00+08:00")
+                if isleap(year):
+                    self.assertEqual(convert_reset_time_to_bj(f"{year}-02-29 08:00 PT")["bj_text"],
+                                     f"{year}-03-01 00:00:00")
+                else:
+                    with self.assertRaises(ValueError):
+                        convert_reset_time_to_bj(f"{year}-02-29 08:00 PT")
+                self.assertEqual(convert_reset_time_to_bj(f"{year}-12-31 08:00 PST")["bj_text"],
+                                 f"{year + 1}-01-01 00:00:00")
+
     def test_fixed_pacific_offsets_are_independent_of_season(self):
         for date in ("2026-12-26", "2026-07-04"):
             for zone, hour in (("PST", 18), ("PDT", 17)):

@@ -183,12 +183,16 @@ class BudgetReservationStore:
         with locked(self.directory, "reservations"):
             return self._logical(self._index())
 
-    def _record(self, row, status, **fields):
-        event = {**row, **fields, "status": status, "at": iso(self.clock())}
+    def _record(self, row, status, *, at=None, **fields):
+        event = {**row, **fields, "status": status, "at": iso(at if at is not None else self.clock())}
         append(self.path, event)
         return event
 
     def reserve(self, provider, held, limit, *, observed_at=None, unit="%", reservation_id=None):
+        return self._reserve(provider, held, limit, observed_at=observed_at, unit=unit,
+                             reservation_id=reservation_id)
+
+    def _reserve(self, provider, held, limit, *, observed_at, unit, reservation_id, valid_at=None):
         size = amount(held)
         if not size:
             raise ValueError("empty hold")
@@ -200,8 +204,12 @@ class BudgetReservationStore:
             frozen, spent = exposure(self._logical(index), provider, observed_at)
             if frozen + spent + size > amount(limit):
                 raise ValueError("insufficient budget")
+            # 等锁或重放期间可能已经跨过重置点，按实际占额时间复核同一份读数。
+            now = self.clock()
+            if valid_at is not None and not valid_at(now):
+                raise ValueError("stale observation")
             return self._record({"provider": identifier(provider), "reservation_id": key,
-                                 "held": str(size), "unit": unit, "created_at": iso(self.clock())}, "HELD")
+                                 "held": str(size), "unit": unit, "created_at": iso(now)}, "HELD", at=now)
 
     def reserve_agy_pair(self, held_5h, held_week, limit_5h, limit_week, *,
                          observed_at_5h=None, observed_at_week=None,
