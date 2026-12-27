@@ -9,6 +9,11 @@ NUMBER = r"(\d+(?:\.\d+)?)"
 LEFT = r"(?:剩余|还剩|剩|可用|余额|remaining|available|left|balance)"
 USED = r"(?:已用|已使用|消耗|used|consumed)"
 SPACE = r"\s*[:：]?\s*"
+# 偏移的分、秒使用相同分隔符。禁止回退到合法前缀，把残余偏移当成普通文本。
+ISO_CLOCK = re.compile(
+    r"(?:t| +)(?P<time>\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?)"
+    r"(?:\s*(?P<zone>z|[+-]\d{2}(?:(?P<sep>:?)[0-5]\d(?:(?P=sep)[0-5]\d(?:[.,]\d+)?)?)?))?"
+    r"(?![a-z\d:+-]|[.,]\d|\s+[+-])")
 
 
 def parse_report(report, now, source="assistant"):
@@ -38,11 +43,16 @@ def parse_report(report, now, source="assistant"):
     reset = re.search(r"(?:重置|刷新|到期|reset|expire)", text)
     if reset:
         field = "expires_at" if reset[0] in ("到期", "expire") else "reset_at"
-        date = re.search(r"\d{4}-\d{2}-\d{2}(?:[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?"
-                         r"(?:z|[+-]\d{2}(?::?\d{2})?(?![\d:]))?)?", text)
+        date = re.search(r"\d{4}-\d{2}-\d{2}", text)
         clock = re.search(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)", text)
         if date:
-            data[field] = date[0].upper()
+            data[field] = date[0]
+            tail = text[date.end():]
+            if re.match(r"t| +\d", tail):
+                stamp = ISO_CLOCK.match(tail)
+                if not stamp:
+                    raise ValueError("invalid reset time")
+                data[field] += "T" + stamp["time"] + (stamp["zone"] or "").upper()
         elif clock:
             at = now.replace(hour=int(clock[1]), minute=int(clock[2]), second=0, microsecond=0)
             tomorrow = "明天" in text or "tomorrow" in text or "明晚" in text

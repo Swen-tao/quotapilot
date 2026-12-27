@@ -53,9 +53,11 @@ class RadarTests(Workspace):
         self.assertNotIn("_through", before)
         self.assertEqual(during["at"], "2028-02-29T01:00:00+08:00")
 
-    def check_cached_window(self, field, start, end, multi):
+    def check_cached_window(self, field, start, end, multi, *, expires=None):
         self.now = instant(start) - timedelta(minutes=11)
         aliases = (("from", "through"), ("startAt", "endAt"), ("startsAt", "endsAt"))
+        if expires:
+            aliases = (("from", expires),)
         payload = {"schemaVersion": 1, "events": [
             {"id": left, field: {left: start, right: end, "internal": "discard-me"}}
             for left, right in aliases]}
@@ -99,6 +101,14 @@ class RadarTests(Workspace):
 
     def test_multi_feed_estimate_keeps_through_on_leap_day(self):
         self.check_cached_window("estimate", "2028-02-29T00:00:00+08:00", "2028-02-28T17:00:00Z", True)
+
+    def test_cached_window_keeps_expiry_like_http_200(self):
+        self.check_cached_window("schedule", "2027-12-31T16:00:00Z", "2028-01-01T01:00:00+08:00",
+                                 False, expires="expiresAt")
+
+    def test_multi_feed_cached_estimate_keeps_expiry_like_http_200(self):
+        self.check_cached_window("estimate", "2028-02-29T00:00:00+08:00", "2028-02-28T17:00:00Z",
+                                 True, expires="expires_at")
 
     def test_heterogeneous_feed_cache_revalidation_and_fail_closed(self):
         self.assertEqual([row["at"] for row in parse_resets(FEED)], [iso(NOW), iso(NOW+timedelta(hours=12))])

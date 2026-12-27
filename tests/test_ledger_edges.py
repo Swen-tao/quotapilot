@@ -10,6 +10,7 @@ from threading import Barrier
 from quotapilot.models import instant, iso
 from quotapilot.paios_contract import BudgetReservationStore, exposure
 from quotapilot.reset_radar import convert_reset_time_to_bj
+from quotapilot.service import Service
 from quotapilot.storage import append, encode, records
 from support import NOW, Workspace
 
@@ -133,8 +134,90 @@ class KeepReplayTests(Workspace):
         with self.assertRaisesRegex(ValueError, "insufficient budget"):
             reopened.reserve("p", "0.01", 10)
 
+    def test_replaying_original_hold_cannot_undo_settlement_or_free_receipt(self):
+        held = self.store.reserve("p", 5, 10, reservation_id="job")
+        settled = self.store.settle("job", 3, "proof")
+        append(self.store.path, held)
+        reopened = BudgetReservationStore(self.root, lambda: self.now)
+        before = reopened.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "closed"):
+            reopened.release_unsubmitted("job", never_dispatched=True, egress_sealed=True)
+        self.assertEqual(reopened.path.read_bytes(), before)
+        self.assertEqual(reopened.entries(), [settled])
+        self.assertEqual(exposure(reopened.entries(), "p"), (0, 3))
+        reopened.reserve("p", 7, 10, reservation_id="next")
+        with self.assertRaisesRegex(ValueError, "duplicate receipt"):
+            reopened.settle("next", 1, "proof")
+
+    def test_replayed_pair_review_cannot_reopen_a_released_group(self):
+        held = self.store.reserve_agy_pair(2, 3, 10, 10, group_id="job")
+        self.now += timedelta(days=1)
+        review, = self.store.sweep_overdue()
+        self.store.release_agy_pair("job", never_dispatched=True, egress_sealed=True)
+        for event in (held, review):
+            append(self.store.path, event)
+        reopened = BudgetReservationStore(self.root, lambda: self.now)
+        with self.assertRaisesRegex(ValueError, "closed"):
+            reopened.settle_agy_pair("job", 2, 3, "proof")
+        self.assertEqual([r["status"] for r in reopened.entries()], ["RELEASED", "RELEASED"])
+
+    def test_unknown_pair_status_stops_replay_and_preserves_journal(self):
+        held = self.store.reserve_agy_pair(10, 10, 10, 10, group_id="job")
+        damaged = (encode({**held, "status": "HELX"}) + "\n").encode()
+        self.store.path.write_bytes(damaged)
+        reopened = BudgetReservationStore(self.root, lambda: self.now)
+        with self.assertRaises(ValueError):
+            reopened.reserve_agy_pair(10, 10, 10, 10, group_id="next")
+        with self.assertRaises(ValueError):
+            reopened.entries()
+        self.assertEqual(reopened.path.read_bytes(), damaged)
+
+    def test_conflicting_transitions_and_duplicate_receipts_stop_replay(self):
+        held = self.store.reserve("p", 5, 10, reservation_id="first")
+        settled = self.store.settle("first", 3, "proof")
+        second = self.store.reserve("p", 5, 10, reservation_id="second")
+        release = self.store.release_unsubmitted("second", never_dispatched=True, egress_sealed=True)
+        for case, events in (
+            ("missing hold", [settled]),
+            ("changed hold", [held, {**held, "held": "1"}]),
+            ("unknown status", [{**held, "status": "HELX"}]),
+            ("changed pool", [held, {**settled, "provider": "other"}]),
+            ("second terminal", [held, settled, {**release, "reservation_id": "first"}]),
+            ("same receipt", [held, settled, second, {**settled, "reservation_id": "second"}]),
+        ):
+            with self.subTest(case=case):
+                data = "".join(encode(event) + "\n" for event in events).encode()
+                self.store.path.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    self.store.entries()
+                self.assertEqual(self.store.path.read_bytes(), data)
+
 
 class ResetWindowTests(Workspace):
+    def test_fast_local_summary_after_collection_errors_keeps_original_spend_cutoff(self):
+        path = self.root / "summary.json"
+        sample = encode({"updated_at": iso(NOW + timedelta(seconds=30)), "5h": {"remaining_pct": 80}})
+        path.write_text(sample, "utf-8")
+        app = self.app([{"id": "p", "name": "Pool", "kind": "subscription", "source": "local", "pool": "5h"}],
+                       sources={"local": {"type": "antigravity_local", "path": path.name}},
+                       receipts={"proof": {"reservation_id": "job", "actual": 5}})
+        self.assertEqual(app.refresh()["pools"][0]["remaining_pct"], 80)
+        app.reservation("reserve", {"provider": "p", "held": 5, "reservation_id": "job"})
+        self.now += timedelta(seconds=10)
+        app.reservation("settle", {"reservation_id": "job", "receipt_id": "proof", "actual": 5})
+        path.write_text("{", "utf-8")
+        for _ in range(2):
+            self.assertIsNone(app.refresh()["pools"][0]["available"])
+        self.now += timedelta(seconds=30)
+        path.write_text(sample, "utf-8")
+        app = Service(self.config, lambda: self.now)
+        pool = app.refresh()["pools"][0]
+        with self.subTest(check="capacity"):
+            self.assertEqual((Decimal(pool["available"]), pool["unreflected_spend"]), (75, "5"))
+        with self.assertRaisesRegex(ValueError, "insufficient budget"):
+            app.reservation("reserve", {"provider": "p", "held": 76})
+        self.assertEqual(len(list(records(app.budget.path))), 2)
+
     def test_fast_source_clock_cannot_restore_spent_capacity_after_new_year(self):
         self.now = instant("2027-12-31T23:59:50+08:00")
         app = self.app(receipts={"proof": {"reservation_id": "job", "actual": "5"}})
@@ -246,6 +329,30 @@ class ResetWindowTests(Workspace):
 
 
 class SnapshotReplayTests(Workspace):
+    def test_ingest_after_truncated_snapshot_starts_a_new_record(self):
+        app = self.app()
+        app.ingest("codex", {"remaining_pct": 80})
+        path = app.data / "snapshots.jsonl"
+        with path.open("ab") as out:
+            out.write(b'{"at":')
+        before = path.read_bytes()
+        self.now += timedelta(minutes=1)
+        app.ingest("codex", {"remaining_pct": 60})
+        dash = Service(self.config, lambda: self.now).dashboard()
+        self.assertEqual(dash["pools"][0]["remaining_pct"], 60)
+        self.assertTrue(path.read_bytes().startswith(before))
+        self.assertEqual([p["remaining_pct"] for p in dash["history"]["codex"]], [80, 60])
+
+    def test_legacy_snapshots_without_pool_identity_cannot_join_weekly(self):
+        app = self.app()
+        app.save_provider({"pool": "weekly"}, "codex")
+        for pct, extra in ((77, {}), (78, {"pools": {"other": {"pool": "weekly"}}})):
+            append(app.data / "snapshots.jsonl",
+                   {"at": iso(NOW), "readings": {"codex": {"remaining_pct": pct}}, **extra})
+        self.now += timedelta(minutes=1)
+        app.ingest("codex", {"remaining_pct": 50})
+        self.assertEqual([p["remaining_pct"] for p in app.dashboard()["history"]["codex"]], [50])
+
     def test_equivalent_decimal_replay_keeps_last_format_and_distinct_values(self):
         app = self.app([{"id": "cash", "name": "Balance", "kind": "api_cash", "unit": "CNY"}])
         for value in ("6.5", "6.500000000001", "6.50"):

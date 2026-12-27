@@ -103,7 +103,7 @@ def _source_key(spec):
 
 
 def _model(value, fallback="unknown"):
-    if isinstance(value, str) and re.fullmatch(r"[\w][\w ./()+:-]{0,95}", value):
+    if isinstance(value, str) and ":/" not in value and re.fullmatch(r"[\w][\w ./()+:-]{0,95}", value):
         return value
     return fallback
 

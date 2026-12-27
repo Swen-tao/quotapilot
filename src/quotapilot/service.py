@@ -59,6 +59,10 @@ def _agy_reading(row, provider, source):
             and row.get("agy_window") == provider.get("pool"))
 
 
+def _agy_ttl_end(updated_at, ttl_hours):
+    return instant(updated_at) + timedelta(seconds=float(ttl_hours) * 3600)
+
+
 def _history(path, providers, sources):
     """只读最后 2 MB，忽略截开的首行、未写完的尾行及损坏的单池观测。"""
     cap = 2_000_000
@@ -91,7 +95,8 @@ def _history(path, providers, sources):
             source = sources.get(current.get("source"), {})
             if source.get("type") == "agy_usage" and not _agy_reading(row, current, source):
                 continue
-            spec = specs.get(key, current)
+            # 没有池标识的旧快照只能归入默认池，不能借用当前的具名窗口。
+            spec = specs.get(key, current if current.get("pool", "default") == "default" else None)
             if not isinstance(spec, dict) or spec.get("pool", "default") != current.get("pool", "default"):
                 continue
             if any(k in spec and spec[k] != current.get(k) for k in ("kind", "unit")):
@@ -222,6 +227,7 @@ class Service:
                 if exposure(self.budget.entries(), key)[0]:
                     raise ValueError("open reservation")
                 state.get("readings", {}).pop(key, None)
+                state.get("ledger_cutoffs", {}).pop(key, None)
             state.setdefault("overrides", {})[key] = item
             write_json(self.state, state)
             return item
@@ -247,29 +253,37 @@ class Service:
             return result
 
     def _persist(self, state, rows, now):
-        # 来源时钟可能略快。核销分界固定在采样时，不能随每次读取向前移动。
         readings = state.setdefault("readings", {})
+        providers = self._providers(state)
+        cutoffs = state.get("ledger_cutoffs", {})
         for key, row in rows.items():
             previous = readings.get(key, {})
-            same_source = previous.get("source") == row.get("source")
             stamp = previous.get("updated_at") or previous.get("ledger_source_at")
-            if row.get("error") and row.get("agy_sample") and same_source:
-                # 失败时只保留偏快来源的时间分界，不能回填旧余额或对外显示旧采样时间。
-                fixed = previous.get("ledger_observed_at")
-                if fixed and stamp and fixed != stamp:
+            fixed = previous.get("ledger_observed_at")
+            # 替换读数前保存偏快样本的首次采样时间。只保留仍在 TTL 内的分界，不缓存余额。
+            if fixed and stamp and fixed != stamp:
+                cutoffs.setdefault(key, {}).setdefault(previous["source"], {})[stamp] = fixed
+            if key in cutoffs:
+                ttl = timedelta(hours=float(providers[key].get("ttl_hours", 24)))
+                for source, times in cutoffs[key].items():
+                    cutoffs[key][source] = {t: at for t, at in times.items() if now - instant(t) <= ttl}
+            if row.get("error"):
+                if fixed and stamp and fixed != stamp and previous.get("source") == row.get("source"):
                     rows[key] = {**row, "ledger_source_at": stamp, "ledger_observed_at": fixed}
-            elif row.get("updated_at") and not row.get("error"):
-                same = same_source and stamp == row["updated_at"]
-                sampled = self._exposure_observed_at(previous if same else row, row["updated_at"], now)
+            elif row.get("updated_at"):
+                known = cutoffs.get(key, {}).get(row["source"], {})
+                sampled = known.get(row["updated_at"]) or self._exposure_observed_at(row, row["updated_at"], now)
                 if row.get("agy_sample") or sampled != row["updated_at"]:
                     rows[key] = {**row, "ledger_observed_at": sampled}
+        if cutoffs:
+            state["ledger_cutoffs"] = cutoffs
         readings.update(rows)
         if rows:
-            providers = self._providers(state)
             pools = {key: {k: v for k, v in providers[key].items()
                            if k in ("kind", "unit", "pool", "limit", "window_hours", "expires_at")}
                      for key in rows}
-            append(self.data / "snapshots.jsonl", {"version": 1, "at": iso(now), "pools": pools, "readings": rows})
+            append(self.data / "snapshots.jsonl", {"version": 1, "at": iso(now), "pools": pools, "readings": rows},
+                   separate_tail=True)
         write_json(self.state, state)
 
     def ingest(self, provider, report, origin="assistant"):
@@ -411,6 +425,10 @@ class Service:
                     row = {"error": "agy_disabled"}
                 elif not _agy_reading(row, spec, source) or (agy_sample and row["agy_sample"] != agy_sample):
                     row = {"error": "unobserved"}
+                elif (not row.get("error") and row.get("updated_at")
+                      and now >= _agy_ttl_end(row["updated_at"], spec["ttl_hours"])):
+                    # 双窗与存储层使用同一个排他截止点，普通单池仍允许恰好达到 TTL。
+                    row = {**row, "error": "outdated"}
             pool = evaluate(spec, row, now, events, deepseek=source.get("type") == "deepseek_api")
             held, spent = exposure(entries, key, self._exposure_observed_at(row, pool["updated_at"], now))
             pool.update(held=str(held), unreflected_spend=str(spent), available=None)
@@ -499,7 +517,7 @@ class Service:
         bounds = []
         ttl = pool.get("ttl_hours")
         if pool.get("updated_at") is not None and ttl is not None:
-            bounds.append(instant(pool["updated_at"]) + timedelta(seconds=float(ttl) * 3600))
+            bounds.append(_agy_ttl_end(pool["updated_at"], ttl))
         for stamp in (pool.get("reset_at"), pool.get("expires_at"), pool.get("deadline")):
             if stamp:
                 bounds.append(instant(stamp))
@@ -529,8 +547,8 @@ class Service:
                     raise ValueError("unknown capacity")
             ttl = pool.get("ttl_hours")
             if pool.get("updated_at") is not None and ttl is not None:
-                age = (instant(now) - instant(pool["updated_at"])).total_seconds()
-                if age < -60 or age > float(ttl) * 3600:
+                updated = instant(pool["updated_at"])
+                if (instant(now) - updated).total_seconds() < -60 or instant(now) >= _agy_ttl_end(updated, ttl):
                     raise ValueError("unknown capacity")
         return short, week
 

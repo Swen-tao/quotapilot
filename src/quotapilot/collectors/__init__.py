@@ -18,7 +18,8 @@ def collect_all(providers, sources, root, now, external):
         name, targets = group
         spec = sources.get(name, {})
         kind = spec.get("type")
-        if not external and kind not in {"contract_gate", "antigravity_local"}:
+        file_only = kind == "contract_gate" or (kind == "antigravity_local" and not spec.get("command"))
+        if not external and not file_only:
             return {}
         try:
             result = REGISTRY[kind](spec, root, now).collect()

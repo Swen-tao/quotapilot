@@ -101,6 +101,7 @@ class UsageTests(Workspace):
         cache = (app.data / "token_usage_cache.json").read_text("utf-8")
         for private in (marker, str(self.root), self.rollout.name, "instructions", "user_message"):
             self.assertNotIn(private, cache)
+            self.assertNotIn(encode(private)[1:-1], cache)
         self.assertNotIn(marker, encode(report))
 
     def test_incremental_cache_removed_files_and_throttle(self):
@@ -121,6 +122,24 @@ class UsageTests(Workspace):
         self.rollout.unlink()
         self.now += timedelta(seconds=300)
         self.assertEqual(app.refresh()["token_usage_today"]["total"], 0)
+
+    def test_drive_paths_in_model_are_removed_from_cache_and_local_api(self):
+        path = "Z" + ":/synthetic/private-folder/file.json"
+        model = "vendor/model:small"
+        session(self.rollout, event("turn_context", model=path), count(NOW),
+                event("turn_context", model=path.replace("/", "\\")), count(NOW, cumulative=200),
+                event("turn_context", model=model), count(NOW, cumulative=300))
+        app = self.enabled(codex=self.codex)
+        with running(make_server(app, 0)) as url:
+            request(url, "/api/refresh", {})
+            report = request(url, "/api/token-usage")
+        cache = read_json(app.data / "token_usage_cache.json")
+        entries = cache["vendors"]["codex"]["entries"]
+        rows = [row for entry in entries.values() for row in entry["rows"]]
+        for source, items in (("cache", rows), ("api", vendor(report, "codex")["models"])):
+            with self.subTest(source=source):
+                self.assertEqual({row["model"]: row["total"] for row in items}, {"unknown": 200, model: 100})
+        self.assertEqual(report["totals"]["total"], 300)
 
     def test_unselected_scalars_not_decoded_and_distinct_cumulative_counts(self):
         marker = "unselected-placeholder"

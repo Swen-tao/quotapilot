@@ -140,8 +140,10 @@ def _future(event, now):
             if at and instant(at) > now:
                 return at, None
             continue
-        starts = [_date(value[k]) for k in ("from", "startAt", "startsAt", *TIME_KEYS) if k in value]
-        ends = (_date(value[k]) for k in ("through", "endAt", "endsAt") if k in value)
+        end_keys = ("through", "endAt", "endsAt", "expiresAt", "expires_at")
+        starts = [_date(value[k]) for k in ("from", "startAt", "startsAt", *TIME_KEYS)
+                  if k in value and k not in end_keys]
+        ends = (_date(value[k]) for k in end_keys if k in value)
         at = next((t for t in starts if t and instant(t) > now), None)
         through = next((t for t in ends if t and instant(t) > now), None)
         if at:

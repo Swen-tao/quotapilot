@@ -410,6 +410,51 @@ class AgyPairReserveTests(Workspace):
         self.assertEqual([Decimal(fresh[k]["available"]) for k in keys], [85, 76])
         self.assertEqual([Decimal(fresh[k]["unreflected_spend"]) for k in keys], [0, 0])
 
+    def test_older_fast_sample_after_a_newer_pair_keeps_its_own_cutoff(self):
+        receipt = {"group_id": "job", "actual_5h": "5", "actual_week": "4"}
+        receipts = {"proof": receipt}
+        old = report(updated_at=iso(NOW + timedelta(seconds=30)))
+        app = self.configured(receipts)
+        with patch("quotapilot.collectors.agy.cli_json", return_value=old):
+            self.assertTrue(app.agy_usage()["ok"])
+        app.reservation("reserve_agy_pair", {"group_id": "job", "held_5h": 5, "held_week": 4})
+        self.now += timedelta(seconds=10)
+        app.reservation("settle_agy_pair", {**receipt, "receipt_id": "proof"})
+        self.now += timedelta(seconds=30)
+        fresh = self.pools(self.ready(app, short=.85, week=.76))
+        keys = ("antigravity", "antigravity-week")
+        self.assertEqual([Decimal(fresh[k]["available"]) for k in keys], [85, 76])
+        self.assertEqual([fresh[k]["unreflected_spend"] for k in keys], ["0", "0"])
+
+        self.now += timedelta(seconds=10)
+        app = self.configured(receipts)
+        with patch("quotapilot.collectors.agy.cli_json", return_value=old):
+            self.assertTrue(app.agy_usage()["ok"])
+        replay = self.pools(app)
+        with self.subTest(check="capacity"):
+            self.assertEqual([Decimal(replay[k]["available"]) for k in keys], [85, 76])
+            self.assertEqual([replay[k]["unreflected_spend"] for k in keys], ["5", "4"])
+        for short, week in ((86, 1), (1, 77)):
+            with self.subTest(short=short, week=week), self.assertRaisesRegex(ValueError, "insufficient budget"):
+                app.reservation("reserve_agy_pair", {"held_5h": short, "held_week": week})
+        self.assertEqual(len(self.journal(app.budget)), 2)
+
+    def test_exact_pair_ttl_blocks_dashboard_recommendation_and_reservation_together(self):
+        app = self.ready(self.configured())
+        self.now += timedelta(hours=1, microseconds=-1)
+        self.assertEqual([r["id"] for r in app.recommend()["recommendations"]], ["antigravity"])
+        self.now += timedelta(microseconds=1)
+        with self.assertRaises(ValueError):
+            app.reservation("reserve_agy_pair", {"held_5h": 1, "held_week": 1})
+        self.assertFalse(app.budget.path.exists())
+        with self.subTest(check="recommendation"):
+            self.assertEqual(app.recommend()["recommendations"], [])
+        for pool in app.dashboard()["pools"]:
+            with self.subTest(provider=pool["id"]):
+                self.assertEqual((pool["status"], pool["error"], pool["available"]),
+                                 ("stale_unknown", "outdated", None))
+                self.assertTrue(pool["dispatch_blocked"])
+
     def test_corrupt_pair_legs_cannot_split_or_override_group_state(self):
         event = self.store.reserve_agy_pair("2", "3", "10", "10", reservation_id="safe")
         dirty = json.loads(encode(event))

@@ -9,6 +9,11 @@ from .models import amount, identifier, instant, iso, now_bj
 from .storage import append, locked, records
 
 OPEN = ("HELD", "REVIEW_24H")
+TRANSITIONS = {
+    None: ("HELD",),
+    "HELD": ("REVIEW_24H", "RELEASED", "SETTLED"),
+    "REVIEW_24H": ("RELEASED", "SETTLED"),
+}
 AGY_PAIR = (("antigravity", "5h", ":5h"), ("antigravity-week", "weekly", ":week"))
 AGY_PAIR_IDS = {provider for provider, _, _ in AGY_PAIR}
 AGY_LEG_SUFFIX = {provider: suffix for provider, _, suffix in AGY_PAIR}
@@ -111,7 +116,7 @@ class BudgetReservationStore:
             if not isinstance(leg, dict):
                 raise ValueError("incomplete pair reservation")
             provider = leg.get("provider")
-            suffix = AGY_LEG_SUFFIX.get(provider)
+            suffix = AGY_LEG_SUFFIX.get(provider) if isinstance(provider, str) else None
             if not suffix or provider in seen or leg.get("reservation_id") != key + suffix:
                 raise ValueError("incomplete pair reservation")
             seen.add(provider)
@@ -127,12 +132,43 @@ class BudgetReservationStore:
         if seen != AGY_PAIR_IDS:
             raise ValueError("incomplete pair reservation")
 
+    @staticmethod
+    def _terms(row):
+        legs = row["legs"] if row.get("kind") == "pair" else [row]
+        return (row.get("kind"), row.get("group_id"), row.get("created_at"), row.get("unit"),
+                {leg["provider"]: (leg["held"], leg.get("unit"), leg.get("window")) for leg in legs})
+
     def _index(self):
-        latest = {}
+        latest, seen, receipts = {}, {}, set()
         for row in records(self.path):
+            if not isinstance(row, dict) or not isinstance(row.get("status"), str):
+                raise ValueError("invalid reservation event")
+            key, status = identifier(row.get("reservation_id")), row["status"]
+            # 完全相同的事件允许重放，即使后面已有终态。其余事件必须按顺序推进。
+            if seen.get((key, status)) == row:
+                continue
+            previous = latest.get(key)
+            if status not in TRANSITIONS.get(previous["status"] if previous else None, ()):
+                raise ValueError("invalid reservation transition")
             if row.get("kind") == "pair":
                 self._check_pair(row)
-            latest[row["reservation_id"]] = row
+            else:
+                identifier(row.get("provider"))
+                if "kind" in row or "legs" in row or not amount(row.get("held")):
+                    raise ValueError("invalid reservation")
+            if previous and self._terms(previous) != self._terms(row):
+                raise ValueError("changed reservation")
+            if status == "SETTLED":
+                receipt = identifier(row.get("receipt_id"))
+                if receipt in receipts:
+                    raise ValueError("duplicate receipt")
+                for leg in row.get("legs", [row]):
+                    amount(leg.get("actual"))
+                receipts.add(receipt)
+            elif status == "RELEASED":
+                if row.get("never_dispatched") is not True or row.get("egress_sealed") is not True:
+                    raise ValueError("invalid release")
+            seen[key, status] = latest[key] = row
         return latest
 
     def _ids(self, index):

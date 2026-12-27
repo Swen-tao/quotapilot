@@ -154,6 +154,30 @@ print(json.dumps({"id": second["id"], "result": {"rateLimitsByLimitId": {"codex"
                 self.assertEqual(row["reset_at"], iso(reset))
                 self.assertEqual(row, parse_report({"remaining_pct": 75, "reset_at": stamp}, NOW))
 
+    def test_offset_seconds_cannot_make_expired_text_reservable(self):
+        app = self.app()
+        stamp = "2026-12-16T10:30:00+09:00:00"
+        structured = parse_report({"remaining_pct": 75, "reset_at": stamp}, NOW)
+        self.assertEqual(structured["reset_at"], iso(NOW - timedelta(minutes=30)))
+        text = app.ingest("codex", f"remaining 75%, reset {stamp}")
+        with self.assertRaisesRegex(ValueError, "unknown capacity"):
+            app.reservation("reserve", {"provider": "codex", "held": 1})
+        self.assertFalse(app.budget.path.exists())
+        self.assertEqual(text, structured)
+        for offset in ("-07:15:45.25", "+090030"):
+            stamp = "2026-12-16T10:30:00" + offset
+            self.assertEqual(parse_report(f"剩余 75%，{stamp}到期", NOW)["expires_at"], iso(stamp))
+
+    def test_invalid_text_offset_rejects_the_whole_reading(self):
+        app = self.app()
+        app.ingest("codex", "剩余 55%")
+        before = app.state.read_bytes()
+        for offset in ("+09:0", "+09:60", "+09:00:60", "+09:00:00:01", "+bad", "Z+08:00"):
+            with self.subTest(offset=offset):
+                with self.assertRaises(ValueError):
+                    app.ingest("codex", "剩余 75%，重置 2026-12-16T10:30:00" + offset)
+                self.assertEqual(app.state.read_bytes(), before)
+
     def test_dots_grok_text_json_and_rejections(self):
         left = parse_report("ChatGPT Dots 剩余 62%，2 小时 30 分后重置", NOW)
         self.assertEqual((left["used_pct"],left["reset_at"]), (38,iso(NOW+timedelta(minutes=150))))

@@ -74,9 +74,15 @@ def write_json(path, obj):
         tmp.unlink(missing_ok=True)
 
 
-def append(path, event):
-    with path.open("ab") as handle:
-        handle.write((encode(event) + "\n").encode())
+def append(path, event, *, separate_tail=False):
+    line = (encode(event) + "\n").encode()
+    with path.open("a+b" if separate_tail else "ab") as handle:
+        # 只有可跳过坏行的快照允许隔开残尾。占额日志仍须完整重放后才能追加。
+        if separate_tail and handle.seek(0, os.SEEK_END):
+            handle.seek(-1, os.SEEK_END)
+            if handle.read(1) != b"\n":
+                line = b"\n" + line
+        handle.write(line)
         handle.flush()
         os.fsync(handle.fileno())
 

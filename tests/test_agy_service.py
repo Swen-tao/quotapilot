@@ -64,10 +64,12 @@ class AgyServiceTests(Workspace):
     def test_independent_permission_cannot_enable_other_external_sources(self):
         app = self.configured()
         with patch("quotapilot.collectors.agy.cli_json", return_value=report()) as read, \
-                patch("quotapilot.collectors.local.cli_json"), patch("quotapilot.collectors.cli.cli_json") as other, \
+                patch("quotapilot.collectors.local.cli_json") as legacy, \
+                patch("quotapilot.collectors.cli.cli_json") as other, \
                 patch("quotapilot.service.refresh_radar") as radar:
             dash = app.refresh()
         read.assert_called_once()
+        legacy.assert_not_called()
         other.assert_not_called()
         radar.assert_not_called()
         self.assertFalse(dash["external"])
@@ -80,6 +82,18 @@ class AgyServiceTests(Workspace):
             self.assertFalse(result["ok"])
             self.assertIn("allow_agy_usage", result["text"])
             self.assertNotIn("余 80%", result["text"])
+
+    def test_offline_refresh_does_not_start_legacy_summary_command(self):
+        marker = self.root / "started.txt"
+        command = self.script("from pathlib import Path\n"
+                              "Path(__file__).with_name('started.txt').write_text('ok')\n"
+                              "print('{\"5h\":{\"remaining_pct\":82}}')")
+        app = self.app([{"id": "old", "name": "Old", "source": "local", "pool": "5h",
+                         "kind": "subscription"}], external=False, allow_agy_usage=False,
+                       sources={"local": {"type": "antigravity_local", "command": command}})
+        pool = app.refresh()["pools"][0]
+        self.assertEqual((marker.exists(), pool["remaining_pct"]), (False, None))
+        self.assertNotIn("old", app._read()["readings"])
 
     def test_no_cache_replay_after_timeout_expiry_or_missing_window(self):
         app = self.configured()
