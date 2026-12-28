@@ -259,6 +259,8 @@ class Service:
         self.config = read_json(path)
         self.sources = self.config.get("sources", {})
         self.external = not self.example and self.config.get("external") is True
+        self.allow_notifications = not self.example and self.config.get("allow_notifications", True) is True
+        self.allow_ledger_writes = not self.example and self.config.get("allow_ledger_writes", True) is True
         self.allow_agy_usage = not self.example and self.config.get("allow_agy_usage", self.external) is True
         self.data = self.root / "data"
         self.state = self.data / "state.json"
@@ -609,7 +611,8 @@ class Service:
             if agy_only or radar_only:
                 # 在刷新锁内读取本次采样，定向查询只展示已有的 Token 缓存。
                 return self.dashboard(agy_sample=sample if agy_only else None)
-            self.budget.sweep_overdue()
+            if self.allow_ledger_writes:
+                self.budget.sweep_overdue()
         # 用量采集有独立的锁。CLI 等待或缓存写入失败均不影响已完成的额度和雷达刷新。
         try:
             self._tokens.refresh(self.config.get("token_usage", {}), now, self.external)
@@ -789,6 +792,8 @@ class Service:
             return gate
 
     def close_review_item(self, item_id, resolution="approved", expected_hash=None):
+        if not self.allow_ledger_writes:
+            return {"ok": False, "error": "ledger_writes_disabled"}
         if resolution not in ("approved", "discarded"):
             return {"ok": False, "error": "invalid_resolution"}
         path, path_err = self._optional_config_path("review_inbox_file")
@@ -818,6 +823,8 @@ class Service:
         return self._gate_after_write(now)
 
     def allow_task_expire(self):
+        if not self.allow_ledger_writes:
+            return {"ok": False, "error": "ledger_writes_disabled"}
         try:
             with locked(self.data):
                 now = self.clock()
@@ -941,6 +948,8 @@ class Service:
                 reservation_id=pair_id)
 
     def reservation(self, action, fields):
+        if not self.allow_ledger_writes:
+            raise PermissionError("ledger writes disabled")
         if action == "reserve":
             with locked(self.data):
                 pools = self.dashboard()["pools"]
@@ -998,6 +1007,8 @@ class Service:
         raise KeyError(action)
 
     def digest(self, send=False, urgent=False, lang="zh"):
+        if send is True and not self.allow_notifications:
+            raise PermissionError("notifications disabled")
         if lang not in ("zh", "en") or type(send) is not bool:
             raise ValueError("invalid delivery")
         if send and not self.external:

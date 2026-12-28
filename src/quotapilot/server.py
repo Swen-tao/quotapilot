@@ -163,7 +163,7 @@ def monitor(app, interval, stop, send_urgent=False):
 def serve(app, port, interval=None, send_urgent=False):
     if interval is None:
         interval = 0 if app.example else 600
-    if interval < 0 or (send_urgent and (not interval or not app.external)):
+    if interval < 0 or (send_urgent and (not interval or not app.external or not app.allow_notifications)):
         raise ValueError("invalid monitoring policy")
     stop = threading.Event()
     with make_server(app, port) as server:
