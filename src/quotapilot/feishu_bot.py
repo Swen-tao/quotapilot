@@ -169,7 +169,33 @@ def build_recommend_card(dashboard: dict[str, Any], result: dict[str, Any], *,
             "title": {"tag": "plain_text", "content": "🧭 PAIOS · 算力调度推荐"},
             "template": "indigo",
         },
-        "elements": [{"tag": "markdown", "content": "\n".join(lines)}],
+        "elements": [
+            {"tag": "markdown", "content": "\n".join(lines)},
+            {"tag": "hr"},
+            {
+                "tag": "action",
+                "actions": [
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": "📊 返回额度总览"},
+                        "type": "default",
+                        "value": {"cmd": "show_status"},
+                    },
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": "📡 四路重置雷达"},
+                        "type": "default",
+                        "value": {"cmd": "show_radar"},
+                    },
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": "🧠 打开任务池"},
+                        "type": "primary",
+                        "value": {"cmd": "pool_next", "offset": 0},
+                    },
+                ],
+            },
+        ],
     }
 
 
