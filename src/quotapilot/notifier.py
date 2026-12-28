@@ -61,11 +61,34 @@ def _fmt_countdown(seconds, zh=True):
     return f"{mins}m"
 
 
+def _review_gate_lines(dashboard, zh=True):
+    gate = dashboard.get("review_gate") if isinstance(dashboard, dict) else None
+    if not isinstance(gate, dict):
+        return []
+    opened, cap = gate.get("open_count", 0), gate.get("cap", 3)
+    lines = [f"🧠 大脑审核槽：{opened} / {cap}" if zh else f"🧠 Review slots: {opened} / {cap}"]
+    if gate.get("mainline_locked"):
+        lines.append("主线需人审已锁定，仅推零人审泄洪卡或放任过期" if zh
+                     else "Mainline review is locked; only zero-review surge cards or allowing expiry.")
+    if gate.get("allow_expire_today"):
+        lines.append("今日已选择放任过期，不再催促" if zh else "Expiry allowed today. Reminders are muted.")
+    elif gate.get("allow_expire_hint"):
+        lines.append("当前算力充裕：可抽卡 / 升维，也可安心放任过期" if zh
+                     else "Capacity is ample: draw a card, escalate, or allow expiry.")
+    if gate.get("error"):
+        lines.append(("审核门禁读取异常：" if zh else "Review gate error: ") + str(gate["error"]))
+    return lines
+
+
 def render(dashboard, event=None, lang="zh"):
     zh = lang == "zh"
+    silenced = (dashboard.get("review_gate") or {}).get("allow_expire_today")
     if event:
+        if silenced or event.get("silenced_today"):
+            return "今日已选择放任过期，不再催促" if zh else "Expiry allowed today. Reminders are muted."
         lines = ["⚡ QuotaPilot · " + ("加急重置提醒" if zh else "Surge Alert"),
                  f"▸ {event['title']}（{event['at'][:16].replace('T', ' ')}）", ""]
+        lines.extend(_review_gate_lines(dashboard, zh))
         if event["plan"]:
             lines.append("建议优先完成：" if zh else "Priority queue:")
             lines.extend(f"  {i + 1}. [P{item.get('priority', 0)}] {item['title']}" for i, item in enumerate(event["plan"]))
@@ -84,6 +107,7 @@ def render(dashboard, event=None, lang="zh"):
         f"🛰️ QuotaPilot 额度晚报 · {dashboard['now'][:10]}",
         summary,
     ]
+    lines.extend(_review_gate_lines(dashboard, zh))
     for ledger, zh_title, en_title in SECTIONS:
         group = [p for p in pools if p.get("ledger") == ledger]
         if not group:
@@ -107,9 +131,11 @@ def render(dashboard, event=None, lang="zh"):
                 extras.append(f"{cd}后{verb}" if zh else f"in {cd}")
             tail = f"（{' · '.join(extras)}）" if extras else ""
             lines.append(f"• {p['name']}：{val} · {label}{tail}")
+            if silenced and p["status"] in ("surge_alert", "surplus"):
+                continue
             if p.get("dispatch_blocked") or p["status"] in ("surge_alert", "tight", "surplus", "renewal_soon"):
                 lines.append(f"  ↳ {p['advice'][lang]}")
-    if dashboard.get("alerts"):
+    if dashboard.get("alerts") and not silenced:
         lines.extend(["", "⚡ " + ("24 小时重置冲刺：" if zh else "24h Surge Alerts:")])
         for alert in dashboard["alerts"]:
             lines.append(f"  • {alert['title']}（{alert['at'][:16].replace('T', ' ')}）")
@@ -148,6 +174,8 @@ def notify(dashboard, directory, config, *, send=False, event=None, lang="zh", n
     preview = {"key": key, "text": render(dashboard, event, lang)}
     if send is not True:
         return {**preview, "status": "dry_run"}
+    if event and (event.get("silenced_today") or (dashboard.get("review_gate") or {}).get("allow_expire_today")):
+        return {**preview, "status": "silenced_today"}
     path = directory / "events.jsonl"
     with locked(directory, "notifications"):
         if any(item.get("key") == key and item["status"] == "sent" for item in records(path)):

@@ -1,6 +1,7 @@
 """CLI、HTTP 和 MCP 的共同应用层。可信连接配置与界面编辑字段分离。"""
 
 import json
+import math
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -12,7 +13,7 @@ from .health_engine import evaluate, overview
 from .models import LEDGERS, MANUAL, amount, identifier, instant, iso, now_bj, percent, validate_reading
 from .notifier import notify
 from .paios_contract import BudgetReservationStore, _resolve_pair_id, exposure, recommend_dispatch
-from .reset_radar import radar_timeline, refresh_radar, surge_plan, upcoming
+from .reset_radar import radar_timeline, ranked_surge_cards, refresh_radar, upcoming, valid_surge_card
 from .storage import append, locked, read_json, write_json
 from .token_usage import TokenUsage
 
@@ -30,6 +31,34 @@ AGY_HINTS = {
 EDITABLE = {"name", "kind", "enabled", "unit", "limit", "source", "pool", "window_hours",
             "expires_at", "renewal_at", "ttl_hours", "public_only", "non_rollover", "tasks",
             "low_balance", "surge_min", "starts_at", "reset_at"}
+
+
+def _finite_json_number(text):
+    # parse_constant 拦截非标准常量，parse_float 还需拦截 1e999 一类溢出。
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def _task_limits(doc, source, errors):
+    """先逐来源校验，再按优先级取值，避免高优先级配置掩盖收件箱错误。"""
+    limits = {}
+    for key, maximum in (("review_cap", 5), ("max_surge_dispatch", 4)):
+        if key not in doc:
+            continue
+        value = doc[key]
+        if type(value) is not int or not 1 <= value <= maximum:
+            errors.append(f"{source}_{key}_invalid")
+        else:
+            limits[key] = value
+    return limits
+
+
+def _usable_task_pool(pool):
+    return (pool["status"] not in ("stale_unknown", "tight") and not pool.get("dispatch_blocked")
+            and pool["kind"] != "local_guardrail" and pool["available"] is not None
+            and amount(pool["available"]) > 0)
 
 
 def _point(at, row, spec):
@@ -195,6 +224,123 @@ class Service:
             if row["id"] in self.defaults:
                 raise ValueError("duplicate provider")
             self.defaults[row["id"]] = row
+
+    def _optional_config_path(self, key):
+        if key not in self.config:
+            return None, None
+        value = self.config[key]
+        if not isinstance(value, str) or not value.strip() or "\x00" in value:
+            return None, f"{key}_invalid"
+        path = Path(value)
+        return (path if path.is_absolute() else self.root / path), None
+
+    @staticmethod
+    def _read_external_json(path):
+        try:
+            return json.loads(path.read_text("utf-8-sig"), parse_constant=_finite_json_number,
+                              parse_float=_finite_json_number), None
+        except FileNotFoundError:
+            return None, "missing"
+        except PermissionError:
+            return None, "permission"
+        except OSError:
+            return None, "io_error"
+        except (ValueError, TypeError, RecursionError):
+            return None, "invalid"
+
+    def _read_review_inbox(self, path):
+        doc, err = self._read_external_json(path)
+        if err:
+            return None, [], "review_inbox_" + err
+        if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+            return None, [], "review_inbox_invalid"
+
+        opened, seen = [], set()
+        invalid = duplicate = False
+        for item in doc["items"]:
+            if not isinstance(item, dict):
+                invalid = True
+                continue
+            item_id = item.get("id")
+            if isinstance(item_id, str) and item_id.strip():
+                if item_id in seen:
+                    duplicate = True
+                seen.add(item_id)
+            elif item.get("status") == "open":
+                invalid = True
+            if item.get("status") == "open":
+                opened.append(item)
+            elif item.get("status") not in ("approved", "discarded", "closed"):
+                invalid = True
+        errors = []
+        if invalid:
+            errors.append("review_inbox_invalid")
+        if duplicate:
+            errors.append("review_inbox_duplicate_id")
+        return doc, opened, "; ".join(errors) or None
+
+    def _surge_inputs(self, now, state, pools):
+        errors = []
+        inbox_errors = []
+        opened = []
+        source = "backlog"
+        tasks = self.config.get("backlog", [])
+        pool_doc = None
+        inbox_doc = None
+
+        pool_path, pool_path_err = self._optional_config_path("task_pool_file")
+        if pool_path_err:
+            errors.append(pool_path_err)
+            source = "task_pool_file"
+        elif pool_path is not None:
+            source = "task_pool_file"
+            doc, err = self._read_external_json(pool_path)
+            if err:
+                errors.append("task_pool_" + err)
+            elif not isinstance(doc, dict) or not isinstance(doc.get("tasks"), list):
+                errors.append("task_pool_invalid")
+            else:
+                pool_doc = doc
+                tasks = []
+                for row in doc["tasks"]:
+                    if (not valid_surge_card(row) or "valid_until" not in row or row.get("providers") == []
+                            or row.get("status") not in ("ready", "running", "awaiting_review", "done",
+                                                         "parked", "expired", "needs_refresh", "discarded")):
+                        if "task_pool_invalid" not in errors:
+                            errors.append("task_pool_invalid")
+                    elif row["status"] == "ready":
+                        tasks.append(row)
+
+        inbox_path, inbox_path_err = self._optional_config_path("review_inbox_file")
+        if inbox_path_err:
+            inbox_errors.append(inbox_path_err)
+            source = "review_inbox_file"
+        elif inbox_path is not None:
+            source = "review_inbox_file"
+            inbox_doc, opened, err = self._read_review_inbox(inbox_path)
+            if err:
+                inbox_errors.append(err)
+
+        if not isinstance(tasks, list):
+            tasks = []
+        config_limits = _task_limits(self.config, "config", errors)
+        pool_limits = _task_limits(pool_doc or {}, "task_pool", errors)
+        inbox_limits = _task_limits(inbox_doc or {}, "review_inbox", inbox_errors)
+        cap = (config_limits.get("review_cap") or inbox_limits.get("review_cap")
+               or pool_limits.get("review_cap") or 3)
+        max_dispatch = None
+        if "task_pool_file" in self.config or "max_surge_dispatch" in self.config:
+            max_dispatch = config_limits.get("max_surge_dispatch") or pool_limits.get("max_surge_dispatch") or 2
+        ample = any(_usable_task_pool(pool) and (pool["status"] in ("surplus", "surge_alert")
+                                                or pool["surge_window"]) for pool in pools)
+        gate = {"open_count": len(opened), "cap": cap, "mainline_locked": bool(inbox_errors) or len(opened) >= cap,
+                "allow_expire_hint": ample, "source": source, "error": "; ".join(errors + inbox_errors) or None}
+        if "task_pool_allow_expire" in state:
+            gate["allow_expire_today"] = state["task_pool_allow_expire"] == iso(now)[:10]
+        # 不给损坏或重复的记录生成可写按钮。
+        fields = ("id", "title", "status", "repo", "ref", "created_at")
+        reviews = [] if inbox_errors else [{k: item[k] for k in fields if k in item} for item in opened]
+        return gate, tasks, reviews, max_dispatch
 
     def _read(self):
         return read_json(self.state, {})
@@ -394,8 +540,15 @@ class Service:
         return self._tokens.summary(self.config.get("token_usage", {}), self.clock(), self.external, range_key, source)
 
     def dashboard(self, *, agy_sample=None):
+        dashboard, _, _ = self._dashboard_and_tasks(agy_sample)
+        return dashboard
+
+    def _dashboard_and_tasks(self, agy_sample=None):
+        """同一时刻、同一份读数和审核队列，原始任务与待审详情不进入公开看板。"""
         now = self.clock()
         state = self._read()
+        if not isinstance(state, dict):
+            raise ValueError("invalid state")
         providers = self._providers(state)
         cache = state.get("radar", {})
         cards = [{**card, "at": iso(card["at"])} for card in self._cards(state)]
@@ -451,6 +604,8 @@ class Service:
                                     "en": "Both Antigravity windows must be available."})
                 if pool["status"] == "surge_alert":
                     pool["status"] = "healthy"
+        review_gate, surge_tasks, open_reviews, max_dispatch = self._surge_inputs(now, state, pools)
+        silenced = review_gate.get("allow_expire_today", False)
         for pool in pools:
             key = pool["id"]
             relevant = [event for event in events if event["provider"] == key]
@@ -459,25 +614,114 @@ class Service:
                              "seconds": pool["countdown"], "source": "window",
                              "id": key + "@" + pool["deadline"]}]
             for event in relevant:
-                plan = surge_plan(pool, self.config.get("backlog", [])) if pool["surge_window"] else []
-                alerts.append({**event, "plan": plan})
+                alert = {**event, "plan": []}
+                if silenced:
+                    alert["silenced_today"] = True
+                elif pool["surge_window"] and _usable_task_pool(pool):
+                    alert["plan"] = ranked_surge_cards(
+                        surge_tasks, pool=pool, mainline_locked=review_gate["mainline_locked"],
+                        max_items=max_dispatch, now=now)
+                alerts.append(alert)
         ranking = ("surge_alert", "tight", "stale_unknown", "renewal_soon", "surplus", "healthy")
         status = next((s for s in ranking if any(p["status"] == s for p in pools)), "stale_unknown")
-        return {"now": iso(now), "example": self.example, "external": self.external,
-                "token_usage_today": self._tokens.today(self.config.get("token_usage", {}), now, self.external),
-                "allow_agy_usage": self.allow_agy_usage, "refreshed_at": state.get("refreshed_at"), "status": status,
-                "sources": {name: cfg["type"] for name, cfg in self.sources.items()},
-                "providers": [{k: v for k, v in spec.items() if k in EDITABLE or k == "id"}
-                              for spec in providers.values()],
-                "pools": pools, "ledgers": overview(pools), "cards": cards,
-                "alerts": sorted(alerts, key=lambda item: instant(item["at"])),
-                "history": _history(self.data / "snapshots.jsonl", providers, self.sources),
-                "radar": {"events": feed, "updated_at": cache.get("updated_at"), "error": cache.get("error"),
-                          "feeds": feeds,
-                          "monitor": cache.get("monitor") if enabled else None,
-                          "outage": cache.get("outage") if enabled else None,
-                          "recent": cache.get("recent", []) if enabled else [],
-                          "signals": cache.get("signals", []) if enabled else []}}
+        dashboard = {
+            "now": iso(now), "example": self.example, "external": self.external,
+            "token_usage_today": self._tokens.today(self.config.get("token_usage", {}), now, self.external),
+            "allow_agy_usage": self.allow_agy_usage, "refreshed_at": state.get("refreshed_at"), "status": status,
+            "sources": {name: cfg["type"] for name, cfg in self.sources.items()},
+            "providers": [{k: v for k, v in spec.items() if k in EDITABLE or k == "id"}
+                          for spec in providers.values()],
+            "pools": pools, "ledgers": overview(pools), "cards": cards,
+            "review_gate": review_gate,
+            "alerts": sorted(alerts, key=lambda item: instant(item["at"])),
+            "history": _history(self.data / "snapshots.jsonl", providers, self.sources),
+            "radar": {"events": feed, "updated_at": cache.get("updated_at"), "error": cache.get("error"),
+                      "feeds": feeds,
+                      "monitor": cache.get("monitor") if enabled else None,
+                      "outage": cache.get("outage") if enabled else None,
+                      "recent": cache.get("recent", []) if enabled else [],
+                      "signals": cache.get("signals", []) if enabled else []}
+        }
+        return dashboard, surge_tasks, open_reviews
+
+    def task_pool_view(self, provider_id=None, max_items=2):
+        dashboard, tasks, open_reviews = self._dashboard_and_tasks()
+        gate = dashboard["review_gate"]
+        limit = max_items if type(max_items) is int and max_items > 0 else 2
+        if provider_id is None:
+            pools = [pool for pool in dashboard["pools"] if _usable_task_pool(pool)]
+        else:
+            # 显式指定来源时保留按配置预览卡片的能力。
+            pools = [spec for spec in dashboard["providers"] if spec["id"] == provider_id]
+        cards = ranked_surge_cards(tasks, pools=pools, mainline_locked=gate["mainline_locked"],
+                                   max_items=limit, now=dashboard["now"])
+        return {"review_gate": gate, "cards": cards, "open_reviews": open_reviews,
+                "hint": None if pools else "当前没有可用的额度池，请先核实额度。"}
+
+    def _review_target(self, path, item_id):
+        doc, opened, error = self._read_review_inbox(path)
+        if doc is None:
+            return None, None, error
+        matches = [item for item in opened if item.get("id") == item_id]
+        if len(matches) != 1:
+            return None, None, "duplicate_item_id" if matches else "unknown_item"
+        return doc, matches[0], error
+
+    def _gate_after_write(self, now, state=None):
+        # 原子替换已完成。看板刷新失败时保留写入回执，不把已完成的动作引导到重试。
+        try:
+            return self.dashboard()["review_gate"]
+        except (OSError, ValueError):
+            gate, *_ = self._surge_inputs(now, state or {}, ())
+            gate["error"] = "; ".join(filter(None, (gate["error"], "dashboard_unavailable")))
+            return gate
+
+    def close_review_item(self, item_id, resolution="approved"):
+        if resolution not in ("approved", "discarded"):
+            return {"ok": False, "error": "invalid_resolution"}
+        path, path_err = self._optional_config_path("review_inbox_file")
+        if path_err or path is None:
+            return {"ok": False, "error": path_err or "review_inbox_unconfigured"}
+        if not isinstance(item_id, str) or not item_id.strip():
+            return {"ok": False, "error": "unknown_item"}
+        # 未知或已处理的目标不创建锁文件。预检结果只用于拒绝，写入必须在锁内重新定位。
+        _, _, error = self._review_target(path, item_id)
+        if error:
+            return {"ok": False, "error": error}
+        try:
+            with locked(path.parent, path.name):
+                doc, target, error = self._review_target(path, item_id)
+                if error:
+                    return {"ok": False, "error": error}
+                target["status"] = resolution
+                now = self.clock()
+                doc["updated_at"] = iso(now)
+                write_json(path, doc)
+        except PermissionError:
+            return {"ok": False, "error": "review_inbox_permission"}
+        except OSError:
+            return {"ok": False, "error": "review_inbox_io_error"}
+        except (ValueError, RecursionError):
+            return {"ok": False, "error": "review_inbox_invalid"}
+        return self._gate_after_write(now)
+
+    def allow_task_expire(self):
+        try:
+            with locked(self.data):
+                now = self.clock()
+                today = iso(now)[:10]
+                state = self._read()
+                if not isinstance(state, dict):
+                    return {"ok": False, "error": "state_invalid"}
+                state["task_pool_allow_expire"] = today
+                write_json(self.state, state)
+        except PermissionError:
+            return {"ok": False, "error": "state_permission"}
+        except OSError:
+            return {"ok": False, "error": "state_io_error"}
+        except (ValueError, RecursionError):
+            return {"ok": False, "error": "state_invalid"}
+        return {"ok": True, "date": today, "review_gate": self._gate_after_write(now, state)}
 
     def recommend(self, **kwargs):
         pools = self.dashboard()["pools"]

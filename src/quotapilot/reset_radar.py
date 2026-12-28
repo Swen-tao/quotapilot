@@ -1,7 +1,7 @@
 """外部重置预告、个人重置卡与不滚存额度的统一时间线。"""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 import hashlib
 import math
 import re
@@ -427,10 +427,92 @@ def upcoming(events, now):
     return sorted(result, key=lambda item: instant(item["at"]))
 
 
-def surge_plan(pool, backlog):
-    matches = [task for task in backlog if not task.get("done")
-               and (not task.get("providers") or pool["id"] in task["providers"])
-               and (not task.get("kinds") or pool["kind"] in task["kinds"])
-               and not (pool.get("public_only") and task.get("privacy") == "private")]
-    return [{"title": task["title"], "priority": task.get("priority", 0)}
-            for task in sorted(matches, key=lambda row: -row.get("priority", 0))]
+_TIER_ORDER = {"S": 0, "A": 1, "B": 2, "C": 3, "P0": 4, "P1": 5}
+_CARD_META = ("id", "tier", "lane", "review_cost", "mode", "repo", "base_ref",
+              "valid_until", "compute_profile", "estimated_quota_pct", "disposable")
+_VALID_UNTIL = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _bj_today(now):
+    stamp = now_bj() if now is None else now
+    if isinstance(stamp, datetime):
+        stamp = stamp.replace(tzinfo=BJ) if stamp.tzinfo is None else stamp.astimezone(BJ)
+        return stamp.date().isoformat()
+    return instant(stamp).date().isoformat()
+
+
+def valid_surge_card(task):
+    """兼容旧 backlog 缺省的字段，但显式给出的过滤条件必须有效。"""
+    if not isinstance(task, dict) or not isinstance(task.get("title"), str) or not task["title"].strip():
+        return False
+    if "tier" in task and not isinstance(task["tier"], str):
+        return False
+    for key in ("providers", "kinds"):
+        if key in task:
+            values = task[key]
+            if not isinstance(values, (list, set, frozenset)) or not all(
+                    isinstance(value, str) and value.strip() for value in values):
+                return False
+    if "valid_until" in task:
+        until = task["valid_until"]
+        if not isinstance(until, str) or not _VALID_UNTIL.fullmatch(until):
+            return False
+        try:
+            date.fromisoformat(until)
+        except ValueError:
+            return False
+    return True
+
+
+def _matches_pool(task, pool):
+    return ((not task.get("providers") or pool["id"] in task["providers"])
+            and (not task.get("kinds") or pool["kind"] in task["kinds"])
+            and (not pool.get("public_only") or task.get("privacy") == "public"))
+
+
+def _card_priority(task):
+    value = task.get("priority", 0)
+    return value if type(value) is int or (type(value) is float and math.isfinite(value)) else 0
+
+
+def ranked_surge_cards(backlog, *, pool=None, pools=None, review_inbox_count=0, review_cap=3,
+                       mainline_locked=False, max_items=None, now=None):
+    """按就绪状态、TTL、人脑背压和分层优先级筛选任务卡。"""
+    today = _bj_today(now)
+    locked = mainline_locked or review_inbox_count >= review_cap
+    if pool is not None:
+        pools = (pool,)
+    matches = []
+    for task in backlog or []:
+        if not valid_surge_card(task) or task.get("done"):
+            continue
+        if task.get("status", "ready") != "ready":
+            continue
+        if "valid_until" in task and task["valid_until"] < today:
+            continue
+        # 旧 backlog 无 review_cost 时，背压触发视为 low 并拦截；未触发则照常放行。
+        if locked and task.get("review_cost", "low") != "zero":
+            continue
+        # 同一池必须同时满足来源、类型和隐私限制。多池命中时只入选一次。
+        if pools is not None and not any(_matches_pool(task, candidate) for candidate in pools):
+            continue
+        matches.append(task)
+    matches.sort(key=lambda row: (_TIER_ORDER.get(row.get("tier"), 6), -_card_priority(row)))
+    if max_items is not None:
+        try:
+            matches = matches[:max(0, int(max_items))]
+        except (TypeError, ValueError, OverflowError):
+            pass
+    cards = []
+    for task in matches:
+        item = {"title": task["title"], "priority": _card_priority(task)}
+        for key in _CARD_META:
+            if key in task:
+                item[key] = task[key]
+        cards.append(item)
+    return cards
+
+
+def surge_plan(pool, backlog, *, review_inbox_count=0, review_cap=3, max_items=None, now=None):
+    return ranked_surge_cards(backlog, pool=pool, review_inbox_count=review_inbox_count,
+                              review_cap=review_cap, max_items=max_items, now=now)
