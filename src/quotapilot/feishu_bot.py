@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from .notifier import LABELS, _fmt_countdown, _fmt_value, render
+from .reset_radar import public_task_card
 
 
 def _status_color(status: str) -> str:
@@ -320,13 +321,14 @@ def build_task_pool_card(dashboard: dict[str, Any], view: dict[str, Any] | None 
     if view is None:
         view = dashboard
     gate = view.get("review_gate") or dashboard.get("review_gate") or {}
-    cards = view.get("cards") or []
-    reviews = (view.get("open_reviews") or [])[:5]
+    silenced = gate.get("allow_expire_today") or view.get("silenced_today")
+    cards = [] if silenced else view.get("cards") or []
+    reviews = [public_task_card(item) for item in (view.get("open_reviews") or [])[:5]]
     opened, cap = gate.get("open_count", 0), gate.get("cap", 3)
     lines = [f"🧠 **大脑审核槽：{opened} / {cap}**"]
     if gate.get("mainline_locked"):
-        lines.append("主线需人审已锁定，仅推零人审泄洪卡或放任过期")
-    if gate.get("allow_expire_today"):
+        lines.append("主线需人审已锁定" if silenced else "主线需人审已锁定，仅推零人审泄洪卡或放任过期")
+    if silenced:
         lines.append("今日已选择放任过期，不再催促")
     elif gate.get("allow_expire_hint"):
         lines.append("当前算力充裕：可抽卡 / 升维，也可安心放任过期")
@@ -336,7 +338,7 @@ def build_task_pool_card(dashboard: dict[str, Any], view: dict[str, Any] | None 
         lines.insert(0, f"**{note}**")
     if cards:
         index = offset % len(cards)
-        card = cards[index]
+        card = public_task_card(cards[index])
         meta = []
         for key, label in (("id", "ID"), ("tier", "层级"), ("lane", "泳道"),
                            ("review_cost", "人审成本"), ("valid_until", "有效期")):
@@ -346,7 +348,7 @@ def build_task_pool_card(dashboard: dict[str, Any], view: dict[str, Any] | None 
                       f"• [P{card.get('priority', 0)}] {card.get('title', '')}"])
         if meta:
             lines.append("  ↳ " + " · ".join(meta))
-    else:
+    elif not silenced:
         lines.extend(["", view.get("hint") or "当前没有可推荐的就绪任务卡。"])
     if reviews:
         lines.extend(["", "**待审队列**"])
@@ -356,7 +358,7 @@ def build_task_pool_card(dashboard: dict[str, Any], view: dict[str, Any] | None 
     if len(cards) > 1:
         actions.append({"tag": "button", "text": {"tag": "plain_text", "content": "⏭ 换一张"},
                         "type": "default", "value": {"cmd": "pool_next", "offset": offset + 1}})
-    if not gate.get("allow_expire_today"):
+    if not silenced:
         actions.append({"tag": "button", "text": {"tag": "plain_text", "content": "😴 今日放任过期"},
                         "type": "default", "value": {"cmd": "pool_allow_expire"}})
     elements: list[dict[str, Any]] = [{"tag": "markdown", "content": "\n".join(lines)}]
@@ -364,18 +366,20 @@ def build_task_pool_card(dashboard: dict[str, Any], view: dict[str, Any] | None 
         elements.append({"tag": "action", "actions": actions})
     for item in reviews:
         item_id = item.get("id")
-        if not item_id:
+        item_hash = item.get("item_hash")
+        if not item_id or not item_hash:
             continue
+        action = {"cmd": "close_review_item", "item_id": item_id, "item_hash": item_hash}
         short_id = str(item_id)[-16:]
         elements.append({
             "tag": "action",
             "actions": [
                 {"tag": "button", "text": {"tag": "plain_text", "content": f"✅ 结案 {short_id}"},
                  "type": "primary",
-                 "value": {"cmd": "close_review_item", "item_id": item_id, "resolution": "approved"}},
+                 "value": {**action, "resolution": "approved"}},
                 {"tag": "button", "text": {"tag": "plain_text", "content": f"🗑 丢弃 {short_id}"},
                  "type": "danger",
-                 "value": {"cmd": "close_review_item", "item_id": item_id, "resolution": "discarded"}},
+                 "value": {**action, "resolution": "discarded"}},
             ],
         })
     template = "red" if gate.get("mainline_locked") else "indigo"
@@ -494,6 +498,8 @@ def handle_command(service: Any, text: str, sender_open_id: str, allowed_open_id
 
 _POOL_ACTION_ERRORS = {
     "unknown_item": "未找到待审项，可能已处理。请核对最新队列。",
+    "review_inbox_write_forbidden": "收件箱为只读，请核对本地路径和写入授权。",
+    "stale_review_item": "卡片已过期，请重新打开审核槽核对内容。",
     "duplicate_item_id": "待审 ID 重复，请先修正队列。",
     "review_inbox_duplicate_id": "待审 ID 重复，请先修正队列。",
     "review_inbox_permission": "请核对待审文件及其目录的读写权限。",
@@ -531,6 +537,8 @@ def handle_card_action(service: Any, action_value: dict[str, Any], sender_open_i
             offset = 0
         view = service.task_pool_view(max_items=32)
         toast = "已换一张推荐卡" if len(view["cards"]) > 1 else "当前无其他可切换任务卡"
+        if view.get("silenced_today"):
+            toast = "今日已选择放任过期，不再催促"
         return {"ok": True, "toast": toast, "card": build_task_pool_card(view, offset=max(0, offset))}
     if cmd in ("pool_allow_expire", "close_review_item"):
         if cmd == "pool_allow_expire":
@@ -538,7 +546,12 @@ def handle_card_action(service: Any, action_value: dict[str, Any], sender_open_i
             toast, failure = "已记录今日放任过期", "放任过期记录失败"
         else:
             resolution = action_value.get("resolution", "approved")
-            result = service.close_review_item(action_value.get("item_id"), resolution=resolution)
+            item_hash = action_value.get("item_hash")
+            if not isinstance(item_hash, str) or not item_hash:
+                result = {"ok": False, "error": "stale_review_item"}
+            else:
+                result = service.close_review_item(action_value.get("item_id"), resolution=resolution,
+                                                   expected_hash=item_hash)
             toast = "已审结案" if resolution == "approved" else "已丢弃待审项"
             failure = "结案失败"
         # ws_runner 只在 ok 为真时展示业务回执，鉴权拒绝已在入口处理。
@@ -550,7 +563,7 @@ def handle_card_action(service: Any, action_value: dict[str, Any], sender_open_i
             note = f"{toast}（{error}）"
         try:
             card = build_task_pool_card(service.task_pool_view(max_items=32), note=note)
-        except (OSError, ValueError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             # 状态文件不可读时仍需返回原操作的回执，不能伪造空队列。
             card = {"elements": [{"tag": "markdown", "content": f"**{note or toast}**\n暂时无法刷新，请先核实本地文件。"}]}
         return {"ok": True, "accepted": accepted, "toast": toast, "card": card}
