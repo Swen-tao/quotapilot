@@ -1,7 +1,10 @@
 """CLI、HTTP 和 MCP 的共同应用层。可信连接配置与界面编辑字段分离。"""
 
+import hashlib
 import json
 import math
+import os
+import stat
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -13,7 +16,8 @@ from .health_engine import evaluate, overview
 from .models import LEDGERS, MANUAL, amount, identifier, instant, iso, now_bj, percent, validate_reading
 from .notifier import notify
 from .paios_contract import BudgetReservationStore, _resolve_pair_id, exposure, recommend_dispatch
-from .reset_radar import radar_timeline, ranked_surge_cards, refresh_radar, upcoming, valid_surge_card
+from .reset_radar import (REVIEW_CAP, public_task_card, radar_timeline, ranked_surge_cards,
+                          refresh_radar, upcoming, valid_surge_card)
 from .storage import append, locked, read_json, write_json
 from .token_usage import TokenUsage
 
@@ -31,6 +35,35 @@ AGY_HINTS = {
 EDITABLE = {"name", "kind", "enabled", "unit", "limit", "source", "pool", "window_hours",
             "expires_at", "renewal_at", "ttl_hours", "public_only", "non_rollover", "tasks",
             "low_balance", "surge_min", "starts_at", "reset_at"}
+_EXTERNAL_JSON_LIMIT = 2_000_000
+
+
+def _has_link(path):
+    # 在 resolve 消去链接前逐级检查。Windows 目录联接也属于重解析点。
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0):
+            return True
+    return False
+
+
+def _unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON key")
+        obj[key] = value
+    return obj
+
+
+def _review_item_hash(item):
+    # 绑定完整原始记录，包含 task_id、ref、summary_path 等未展示字段。忽略外部自报的指纹。
+    content = {k: v for k, v in item.items() if k != "item_hash"}
+    canonical = json.dumps(content, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
 
 
 def _finite_json_number(text):
@@ -44,7 +77,7 @@ def _finite_json_number(text):
 def _task_limits(doc, source, errors):
     """先逐来源校验，再按优先级取值，避免高优先级配置掩盖收件箱错误。"""
     limits = {}
-    for key, maximum in (("review_cap", 5), ("max_surge_dispatch", 4)):
+    for key, maximum in (("review_cap", REVIEW_CAP), ("max_surge_dispatch", 4)):
         if key not in doc:
             continue
         value = doc[key]
@@ -59,6 +92,20 @@ def _usable_task_pool(pool):
     return (pool["status"] not in ("stale_unknown", "tight") and not pool.get("dispatch_blocked")
             and pool["kind"] != "local_guardrail" and pool["available"] is not None
             and amount(pool["available"]) > 0)
+
+
+def _ample_task_pool(pool):
+    if not _usable_task_pool(pool) or pool["status"] not in ("surplus", "surge_alert"):
+        return False
+    # 重置事件可覆盖偏紧状态。按实际可用量复核健康引擎的 30% 冲刺线及 15 点超前消耗线。
+    limit = pool["limit"] or (100 if pool["unit"] == "%" else None)
+    if not limit:
+        return False
+    available_pct = amount(pool["available"]) * 100 / amount(limit)
+    if pool["elapsed_pct"] is None:
+        return available_pct >= 30
+    pace_delta = 100 - available_pct - amount(pool["elapsed_pct"])
+    return pace_delta <= -20 or (available_pct >= 30 and pace_delta < 15)
 
 
 def _point(at, row, spec):
@@ -237,8 +284,21 @@ class Service:
     @staticmethod
     def _read_external_json(path):
         try:
-            return json.loads(path.read_text("utf-8-sig"), parse_constant=_finite_json_number,
-                              parse_float=_finite_json_number), None
+            if _has_link(path):
+                return None, "invalid"
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                return None, "invalid"
+            if info.st_size > _EXTERNAL_JSON_LIMIT:
+                return None, "too_large"
+            with path.open("rb") as handle:
+                if not os.path.samestat(info, os.fstat(handle.fileno())):
+                    return None, "invalid"
+                raw = handle.read(_EXTERNAL_JSON_LIMIT + 1)
+            if len(raw) > _EXTERNAL_JSON_LIMIT:
+                return None, "too_large"
+            return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_object,
+                              parse_constant=_finite_json_number, parse_float=_finite_json_number), None
         except FileNotFoundError:
             return None, "missing"
         except PermissionError:
@@ -247,6 +307,27 @@ class Service:
             return None, "io_error"
         except (ValueError, TypeError, RecursionError):
             return None, "invalid"
+
+    def _review_writable(self, path):
+        if not path.name or (os.name == "nt" and ":" in path.name):
+            return False  # NTFS 命名数据流不是独立的收件箱文件。
+        # 锁与目标同目录。拒绝已有锁链接，避免 locked() 跟随它在别处创建文件。
+        if _has_link(path) or _has_link(path.with_name(path.name + ".lock")):
+            return False
+        target = path.resolve()
+        if any(part.rstrip(" .").casefold() == ".git" for part in (*path.parts, *target.parts)):
+            return False
+        if target.is_relative_to(self.data):
+            return True
+        if self.config.get("allow_review_inbox_write") is not True:
+            return False
+        if any(not name.endswith(".local.json") or name == ".local.json" for name in (path.name, target.name)):
+            return False
+        directory, error = self._optional_config_path("review_inbox_writable_dir")
+        if error:
+            return False
+        return directory is None or (not _has_link(directory) and directory.is_dir()
+                                     and target.is_relative_to(directory.resolve(strict=True)))
 
     def _read_review_inbox(self, path):
         doc, err = self._read_external_json(path)
@@ -327,19 +408,35 @@ class Service:
         pool_limits = _task_limits(pool_doc or {}, "task_pool", errors)
         inbox_limits = _task_limits(inbox_doc or {}, "review_inbox", inbox_errors)
         cap = (config_limits.get("review_cap") or inbox_limits.get("review_cap")
-               or pool_limits.get("review_cap") or 3)
+               or pool_limits.get("review_cap") or REVIEW_CAP)
         max_dispatch = None
         if "task_pool_file" in self.config or "max_surge_dispatch" in self.config:
             max_dispatch = config_limits.get("max_surge_dispatch") or pool_limits.get("max_surge_dispatch") or 2
-        ample = any(_usable_task_pool(pool) and (pool["status"] in ("surplus", "surge_alert")
-                                                or pool["surge_window"]) for pool in pools)
-        gate = {"open_count": len(opened), "cap": cap, "mainline_locked": bool(inbox_errors) or len(opened) >= cap,
-                "allow_expire_hint": ample, "source": source, "error": "; ".join(errors + inbox_errors) or None}
+        silenced = state.get("task_pool_allow_expire") == iso(now)[:10]
+        # 整份池文件不可读时无法确认上限。单张坏卡仍单独过滤，不影响其他有效卡。
+        unreadable_pool = "task_pool_file" in self.config and pool_doc is None
+        invalid_cap = any("review_cap" in doc and "review_cap" not in valid
+                          for doc, valid in ((self.config, config_limits), (pool_doc or {}, pool_limits)))
+        gate = {"open_count": len(opened), "cap": cap,
+                "mainline_locked": unreadable_pool or invalid_cap or bool(inbox_errors) or len(opened) >= cap,
+                "allow_expire_hint": not silenced and any(_ample_task_pool(pool) for pool in pools),
+                "source": source, "error": "; ".join(errors + inbox_errors) or None}
         if "task_pool_allow_expire" in state:
-            gate["allow_expire_today"] = state["task_pool_allow_expire"] == iso(now)[:10]
+            gate["allow_expire_today"] = silenced
         # 不给损坏或重复的记录生成可写按钮。
-        fields = ("id", "title", "status", "repo", "ref", "created_at")
-        reviews = [] if inbox_errors else [{k: item[k] for k in fields if k in item} for item in opened]
+        reviews = []
+        if opened and not inbox_errors:
+            # 已转入待审的任务可能已不在 ready 队列中。
+            rows = pool_doc["tasks"] if pool_doc else tasks
+            private_ids = {row["id"] for row in rows if isinstance(row, dict)
+                           and isinstance(row.get("id"), str) and row.get("privacy", "public") != "public"}
+            fields = ("id", "title", "status", "repo", "ref", "created_at", "privacy")
+            for item in opened:
+                review = {k: item[k] for k in fields if k in item}
+                if isinstance(item.get("task_id"), str) and item["task_id"] in private_ids:
+                    review["privacy"] = "private"
+                review["item_hash"] = _review_item_hash(item)
+                reviews.append(review)
         return gate, tasks, reviews, max_dispatch
 
     def _read(self):
@@ -618,9 +715,10 @@ class Service:
                 if silenced:
                     alert["silenced_today"] = True
                 elif pool["surge_window"] and _usable_task_pool(pool):
-                    alert["plan"] = ranked_surge_cards(
+                    plan = ranked_surge_cards(
                         surge_tasks, pool=pool, mainline_locked=review_gate["mainline_locked"],
                         max_items=max_dispatch, now=now)
+                    alert["plan"] = [public_task_card(item) for item in plan]
                 alerts.append(alert)
         ranking = ("surge_alert", "tight", "stale_unknown", "renewal_soon", "surplus", "healthy")
         status = next((s for s in ranking if any(p["status"] == s for p in pools)), "stale_unknown")
@@ -644,39 +742,53 @@ class Service:
         }
         return dashboard, surge_tasks, open_reviews
 
-    def task_pool_view(self, provider_id=None, max_items=2):
+    def task_pool_view(self, provider_id=None, max_items=2, *, private=False):
+        """仅显式 private=True 的本机直连调用可看原文。看板、飞书与通知默认脱敏。"""
         dashboard, tasks, open_reviews = self._dashboard_and_tasks()
         gate = dashboard["review_gate"]
+        silenced = gate.get("allow_expire_today", False)
         limit = max_items if type(max_items) is int and max_items > 0 else 2
         if provider_id is None:
             pools = [pool for pool in dashboard["pools"] if _usable_task_pool(pool)]
         else:
             # 显式指定来源时保留按配置预览卡片的能力。
             pools = [spec for spec in dashboard["providers"] if spec["id"] == provider_id]
-        cards = ranked_surge_cards(tasks, pools=pools, mainline_locked=gate["mainline_locked"],
-                                   max_items=limit, now=dashboard["now"])
+        cards = [] if silenced else ranked_surge_cards(
+            tasks, pools=pools, mainline_locked=gate["mainline_locked"], max_items=limit, now=dashboard["now"])
+        if private is not True:
+            cards = [public_task_card(item) for item in cards]
+            open_reviews = [public_task_card(item) for item in open_reviews]
+        hint = None if pools else "当前没有可用的额度池，请先核实额度。"
         return {"review_gate": gate, "cards": cards, "open_reviews": open_reviews,
-                "hint": None if pools else "当前没有可用的额度池，请先核实额度。"}
+                "silenced_today": silenced, "hint": "今日已选择放任过期，不再催促" if silenced else hint}
 
-    def _review_target(self, path, item_id):
+    def _review_target(self, path, item_id, expected_hash=None):
+        if not self._review_writable(path):
+            return None, None, "review_inbox_write_forbidden"
         doc, opened, error = self._read_review_inbox(path)
         if doc is None:
             return None, None, error
         matches = [item for item in opened if item.get("id") == item_id]
         if len(matches) != 1:
             return None, None, "duplicate_item_id" if matches else "unknown_item"
-        return doc, matches[0], error
+        limit_errors = []
+        _task_limits(doc, "review_inbox", limit_errors)
+        if error or limit_errors:
+            return None, None, error or "; ".join(limit_errors)
+        if expected_hash is not None and expected_hash != _review_item_hash(matches[0]):
+            return None, None, "stale_review_item"
+        return doc, matches[0], None
 
     def _gate_after_write(self, now, state=None):
         # 原子替换已完成。看板刷新失败时保留写入回执，不把已完成的动作引导到重试。
         try:
             return self.dashboard()["review_gate"]
-        except (OSError, ValueError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             gate, *_ = self._surge_inputs(now, state or {}, ())
             gate["error"] = "; ".join(filter(None, (gate["error"], "dashboard_unavailable")))
             return gate
 
-    def close_review_item(self, item_id, resolution="approved"):
+    def close_review_item(self, item_id, resolution="approved", expected_hash=None):
         if resolution not in ("approved", "discarded"):
             return {"ok": False, "error": "invalid_resolution"}
         path, path_err = self._optional_config_path("review_inbox_file")
@@ -684,13 +796,13 @@ class Service:
             return {"ok": False, "error": path_err or "review_inbox_unconfigured"}
         if not isinstance(item_id, str) or not item_id.strip():
             return {"ok": False, "error": "unknown_item"}
-        # 未知或已处理的目标不创建锁文件。预检结果只用于拒绝，写入必须在锁内重新定位。
-        _, _, error = self._review_target(path, item_id)
-        if error:
-            return {"ok": False, "error": error}
         try:
+            # 预检只用于无副作用地拒绝。取得共享文件锁后重新验证路径、限制、记录和指纹。
+            _, _, error = self._review_target(path, item_id, expected_hash)
+            if error:
+                return {"ok": False, "error": error}
             with locked(path.parent, path.name):
-                doc, target, error = self._review_target(path, item_id)
+                doc, target, error = self._review_target(path, item_id, expected_hash)
                 if error:
                     return {"ok": False, "error": error}
                 target["status"] = resolution

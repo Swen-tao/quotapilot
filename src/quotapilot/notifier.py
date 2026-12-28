@@ -6,6 +6,7 @@ import hmac
 import os
 
 from .models import iso, now_bj
+from .reset_radar import public_task_card
 from .storage import append, locked, records
 from .transport import cli_json, command, diagnostic, fetch
 
@@ -67,7 +68,9 @@ def _review_gate_lines(dashboard, zh=True):
         return []
     opened, cap = gate.get("open_count", 0), gate.get("cap", 3)
     lines = [f"🧠 大脑审核槽：{opened} / {cap}" if zh else f"🧠 Review slots: {opened} / {cap}"]
-    if gate.get("mainline_locked"):
+    if gate.get("mainline_locked") and gate.get("allow_expire_today"):
+        lines.append("主线需人审已锁定" if zh else "Mainline review is locked.")
+    elif gate.get("mainline_locked"):
         lines.append("主线需人审已锁定，仅推零人审泄洪卡或放任过期" if zh
                      else "Mainline review is locked; only zero-review surge cards or allowing expiry.")
     if gate.get("allow_expire_today"):
@@ -85,13 +88,19 @@ def render(dashboard, event=None, lang="zh"):
     silenced = (dashboard.get("review_gate") or {}).get("allow_expire_today")
     if event:
         if silenced or event.get("silenced_today"):
-            return "今日已选择放任过期，不再催促" if zh else "Expiry allowed today. Reminders are muted."
+            lines = ["今日已选择放任过期，不再催促" if zh else "Expiry allowed today. Reminders are muted."]
+            lines.extend(f"• {p['name']}：{p['advice'][lang]}" for p in dashboard.get("pools", [])
+                         if p.get("dispatch_blocked"))
+            return "\n".join(lines)
         lines = ["⚡ QuotaPilot · " + ("加急重置提醒" if zh else "Surge Alert"),
                  f"▸ {event['title']}（{event['at'][:16].replace('T', ' ')}）", ""]
         lines.extend(_review_gate_lines(dashboard, zh))
         if event["plan"]:
             lines.append("建议优先完成：" if zh else "Priority queue:")
-            lines.extend(f"  {i + 1}. [P{item.get('priority', 0)}] {item['title']}" for i, item in enumerate(event["plan"]))
+            for i, item in enumerate(event["plan"], 1):
+                card = public_task_card(item)
+                title = "Private task" if not zh and card.get("privacy") == "private" else card["title"]
+                lines.append(f"  {i}. [P{card.get('priority', 0)}] {title}")
         else:
             lines.append("请先核实额度与重置时间。" if zh else "Verify quota and reset time first.")
         return "\n".join(lines)
@@ -131,7 +140,7 @@ def render(dashboard, event=None, lang="zh"):
                 extras.append(f"{cd}后{verb}" if zh else f"in {cd}")
             tail = f"（{' · '.join(extras)}）" if extras else ""
             lines.append(f"• {p['name']}：{val} · {label}{tail}")
-            if silenced and p["status"] in ("surge_alert", "surplus"):
+            if silenced and not p.get("dispatch_blocked") and p["status"] in ("surge_alert", "surplus"):
                 continue
             if p.get("dispatch_blocked") or p["status"] in ("surge_alert", "tight", "surplus", "renewal_soon"):
                 lines.append(f"  ↳ {p['advice'][lang]}")

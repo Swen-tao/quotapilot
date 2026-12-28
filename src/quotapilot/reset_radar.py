@@ -427,10 +427,19 @@ def upcoming(events, now):
     return sorted(result, key=lambda item: instant(item["at"]))
 
 
+REVIEW_CAP = 3
 _TIER_ORDER = {"S": 0, "A": 1, "B": 2, "C": 3, "P0": 4, "P1": 5}
-_CARD_META = ("id", "tier", "lane", "review_cost", "mode", "repo", "base_ref",
+_CARD_META = ("id", "tier", "lane", "review_cost", "mode", "repo", "base_ref", "privacy",
               "valid_until", "compute_profile", "estimated_quota_pct", "disposable")
 _VALID_UNTIL = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def public_task_card(item):
+    """未标注的旧卡沿用原展示。显式非公开的卡片对外只保留识别、排序和审核必需字段。"""
+    if item.get("privacy", "public") == "public":
+        return item
+    fields = ("id", "tier", "priority", "review_cost", "status", "item_hash")
+    return {"privacy": "private", "title": "私密任务", **{k: item[k] for k in fields if k in item}}
 
 
 def _bj_today(now):
@@ -475,11 +484,12 @@ def _card_priority(task):
     return value if type(value) is int or (type(value) is float and math.isfinite(value)) else 0
 
 
-def ranked_surge_cards(backlog, *, pool=None, pools=None, review_inbox_count=0, review_cap=3,
+def ranked_surge_cards(backlog, *, pool=None, pools=None, review_inbox_count=0, review_cap=REVIEW_CAP,
                        mainline_locked=False, max_items=None, now=None):
     """按就绪状态、TTL、人脑背压和分层优先级筛选任务卡。"""
     today = _bj_today(now)
-    locked = mainline_locked or review_inbox_count >= review_cap
+    locked = (mainline_locked or type(review_cap) is not int or not 1 <= review_cap <= REVIEW_CAP
+              or review_inbox_count >= review_cap)
     if pool is not None:
         pools = (pool,)
     matches = []
@@ -513,6 +523,6 @@ def ranked_surge_cards(backlog, *, pool=None, pools=None, review_inbox_count=0, 
     return cards
 
 
-def surge_plan(pool, backlog, *, review_inbox_count=0, review_cap=3, max_items=None, now=None):
+def surge_plan(pool, backlog, *, review_inbox_count=0, review_cap=REVIEW_CAP, max_items=None, now=None):
     return ranked_surge_cards(backlog, pool=pool, review_inbox_count=review_inbox_count,
                               review_cap=review_cap, max_items=max_items, now=now)
