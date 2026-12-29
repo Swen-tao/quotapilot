@@ -20,9 +20,30 @@ PATTERNS = {
 }
 
 
+BINARY_IMAGE_MAGICS = {
+    ".png": (b"\x89PNG\r\n\x1a\n",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".webp": (b"RIFF",),
+    ".gif": (b"GIF87a", b"GIF89a"),
+    ".ico": (b"\x00\x00\x01\x00",),
+}
+
+
+def is_verified_binary_image(path):
+    magics = BINARY_IMAGE_MAGICS.get(path.suffix.lower())
+    if not magics:
+        return False
+    with path.open("rb") as f:
+        head = f.read(16)
+    return any(head.startswith(m) for m in magics)
+
+
 def scan(paths):
     violations = []
     for path in paths:
+        if is_verified_binary_image(path):
+            continue
         text = path.read_text(encoding="utf-8-sig")
         for category, pattern in PATTERNS.items():
             for match in re.finditer(pattern, text):

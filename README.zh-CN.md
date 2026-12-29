@@ -1,98 +1,146 @@
+<div align="center">
+
+<img src="src/quotapilot/web/logo.svg" width="64" height="64" alt="QuotaPilot Logo">
+
 # QuotaPilot
 
-[English](README.md) · [采集器说明](docs/adapters.md) · [PAIOS 契约](docs/paios-contract.md) · [MIT 许可](LICENSE)
+**你本机的 AI 额度精算值守台与调度罗盘**  
+<sub>它不是另一个记账脚本，也不是只看余量的菜单条——它帮你回答：**此刻谁快撞墙、哪笔额度快过期、下一单派给谁。**</sub>
 
-QuotaPilot 在本机展示订阅额度、API 现金、临期赠金和自动化轮次。你可以看出哪些池消耗过快、哪些额度可能到期作废，以及哪些订阅需要复盘续费。后端和测试只用 Python 3.12+ 标准库，网页无需构建。
+<p>
+  <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
+  <img src="https://img.shields.io/badge/Dependencies-Zero-0F766E?style=flat-square" alt="Zero Dependencies">
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569?style=flat-square" alt="Platforms">
+  <img src="https://img.shields.io/badge/Local--First-127.0.0.1-1D4ED8?style=flat-square" alt="Local-First">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License"></a>
+</p>
 
-## 第一次启动
+<p>
+  <a href="#界面速览内置演练沙盒数据">界面速览</a> ·
+  <a href="#支持的数据源">支持的数据源</a> ·
+  <a href="#和同类工具怎么选">同类对比</a> ·
+  <a href="#工作原理">工作原理</a> ·
+  <a href="#隐私与权限边界">隐私与权限</a> ·
+  <a href="#30-秒零配置体验">快速体验</a> ·
+  <a href="README.md">English</a>
+</p>
 
-在仓库根目录打开 PowerShell，执行以下命令。
+</div>
+
+---
+
+## 为什么做 QuotaPilot？
+
+同时使用 Codex、Antigravity、Claude、Grok、DeepSeek 等多个订阅和 API 账本时，每天总会遇到三件事：
+- **5 小时限流窗突然撞墙**，代码写到一半被迫中断。
+- **订阅余量与临期赠金白白作废**，等到重置才想起来没用完。
+- **派单全靠猜**：怕隐私代码误走公网池、怕误烧 API 现金、怕撞上本地安全阀上限。
+
+QuotaPilot 只做观察、精算和问路，**不替你启动任务、不偷偷花钱、不上传数据**，打开 5 秒内给出有理有据的判断。
+
+---
+
+## 界面速览（内置演练沙盒数据）
+
+![QuotaPilot 配额台（暗色主题）](docs/assets/dashboard-dark.png)
+
+> 顶部**精算值守台**只推一条此刻最需处理的异常；左栏**额度矩阵**统一采用 **「色条 = 剩余额度 · 竖标 = 剩余账期」**（条比竖标短说明烧偏快，条比竖标长说明有富余可冲刺）；右栏联动最近 24 次观测趋势与 24 小时重置时间线。
+
+<details>
+<summary>展开查看：重置雷达（暗色）、亮色英文界面与托盘形态</summary>
+
+![QuotaPilot 重置雷达](docs/assets/radar-dark.png)
+
+![QuotaPilot 亮色主题与英文界面](docs/assets/dashboard-light-en.png)
+
+> **Windows 托盘 Mini HUD（可选）**：不想常驻浏览器标签页时，可启动零依赖 PowerShell 5.1 托盘伴侣——图标按状态变色，左键弹出悬浮速览（同口径配速条 + 倒计时），右键支持 `--app` 无地址栏独立窗口（托盘实拍图待补）。
+
+</details>
+
+---
+
+## 和同类工具怎么选？
+
+| 工具 | 核心定位与优势 | 与 QuotaPilot 的差异 |
+|---|---|---|
+| **[CodexBar](https://github.com/steipete/CodexBar)** | macOS 原生菜单栏体验极佳，覆盖大量供应商（另有 Linux 桌面版） | QuotaPilot 主打 **Windows 友好 + 跨平台零构建 Web**，重心不只是“看到条”，而是配速预警、调度排序与重置冲刺决策 |
+| **[ccusage](https://github.com/ryoppippi/ccusage)** | 轻快 CLI，专注从本地日志汇总每日/每周/每月 Token 与成本 | QuotaPilot 除本地 Token 统计外，额外覆盖**实时限流窗、现金/赠金分账与安全阀护栏** |
+| **[TokenTracker](https://github.com/xiufengsun/TokenTracker)** | 覆盖面极广（40+ 工具）、可视化和桌面小组件丰富 | QuotaPilot 坚持**零第三方依赖（纯 Python 标准库 + 原生 HTML/CSS/JS）**，并提供 **PAIOS KEEP 防误释放占额账本与 MCP 只读接口** |
+| **QuotaPilot** | **精算值守台 + 隐私/成本调度罗盘** | 只想快速看一眼余量选 CodexBar；只想做 Token 报表选 ccusage / TokenTracker；需要**多账本防混算、按隐私和配速派单、重置雷达与 KEEP 占额**时选 QuotaPilot |
+
+---
+
+## 支持的数据源
+
+| 来源 | 采集方式 | 核心读数 | 默认是否联网 |
+|---|---|---|---|
+| **Codex CLI** | `codex app-server` JSON-RPC | `5h` / `weekly` 窗口、重置倒计时 | 需显式开启 `external=true` |
+| **Antigravity** | `agy usage --json` 或本地摘要 JSON | `5h` / `weekly`、`gemini-*` / `3p-*` 双组窗口 | 开启 `allow_agy_usage` 或离线读文件 |
+| **Grok CLI** | `grok usage --json` | `weekly` 窗口与百分比 | 需显式开启 `external=true` |
+| **DeepSeek API** | `GET /user/balance`（环境变量密钥） | 现金（`topped_up`）与赠金（`granted`）严格分列 + 闲时半价提示 | 需显式开启 `external=true` |
+| **本地安全阀** | `contract_gate` 本地 JSON | 按工具计每日轮次（北京时间零点换日） | 否（纯本地只读） |
+| **通用 HTTP** | `generic_http` 声明式 JSON 路径 | 任意自托管或第三方余额/上限字段 | 需显式开启 `external=true` |
+| **手动 / 助手汇报** | 弹窗校准、粘贴文本或 `ingest` CLI | 自然语言（如「剩余 62%，2 小时 30 分后重置」） | 否（纯本地） |
+| **重置雷达（AIHOT）** | 四路公开重置监控（ETag 增量复验） | Codex / Antigravity / Claude / Grok Bot 预告与近期重置 | 需显式开启 `external=true` |
+
+> 各采集器字段映射、健康判定阈值与故障码详见 [docs/adapters.md](docs/adapters.md)。
+
+---
+
+## 工作原理
+
+```mermaid
+flowchart LR
+  S["本地/只读采集源<br/>CLI · API · JSON · 手动汇报"] --> N["规范化与三账本分账<br/>订阅 / 现金·赠金 / 安全阀"]
+  N --> H["健康精算与配速引擎<br/>0 / stale_unknown / 无上限"]
+  H --> W["Web 主台 & 托盘 HUD<br/>值守 · 矩阵 · 趋势 · 雷达"]
+  H --> D["只读问路 & KEEP 账本<br/>CLI · HTTP · MCP stdio"]
+  H --> F["飞书晚报 / 加急提醒<br/>（默认关闭，按需开启）"]
+```
+
+- **三账本严禁混算**：`subscription`（5h 与周窗分列）、`api_cash / expiring_grant`（同类同币种才求和）、`local_guardrail`（独立轮次计数）。
+- **三态绝不造假**：`剩余 0`（已用尽）、`stale_unknown`（过期或缺失，保留上次时间，不画假百分比）、`无上限资金池`（只显示余额）。
+
+---
+
+## 隐私与权限边界
+
+| 维度 | 说明 |
+|---|---|
+| **会读取什么** | 仅读取你在 `config.local.json` 里显式启用的采集命令、本地摘要 JSON 或环境变量密钥 |
+| **绝不读取什么** | 不读私人聊天记录、不读浏览器 Cookie、不读第三方 SQLite 会话库、不扫描未声明目录 |
+| **数据存放在哪** | 全部落在同配置目录的 `data/` 下（明文私有 JSON / JSONL：`state.json`、`snapshots.jsonl`、`reservations.jsonl`、`events.jsonl`） |
+| **会不会越权操作** | 服务仅绑定 `127.0.0.1` 回环并校验 Host/Origin；默认 `external=false` 离线只读；**绝不自动派单、静默发消息或动用现金** |
+
+---
+
+## 30 秒零配置体验
+
+无需账号或 API Key。两行命令启动后点击右上角 **「演练沙盒」**（纯浏览器内存数据，零写入）：
 
 ```powershell
+# Windows PowerShell（macOS / Linux：PYTHONPATH=src python3 -B -m quotapilot serve）
 $env:PYTHONPATH = "src"
 python -B -m quotapilot serve
 ```
 
-打开[本机监控台](http://127.0.0.1:8765)。没有读数时，点「演练沙盒」即可体验冲刺倒计时、历史曲线和重置雷达。演练数据只驻留在当前页面内存中，页面暂停向后端发请求。退出演练后再编辑真实工具。已经运行的服务端定时采集仍按原有计划工作。浏览器只记忆主题和语言偏好。
+浏览器打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)（按 `Ctrl+K` / `⌘K` 呼出指令面板）。
 
-点「校准」拖动滑块或输入余量，也可以点「助手汇报」选择目标池，粘贴「剩余 62%，2 小时 30 分后重置」。总览的三条轨道表示各账本的有效读数占比。卡片外环表示剩余额度，内环光点标记账期进度。无上限的资金池只显示余额。切换「余量趋势」中的工具，悬停或用左右键查看最近最多 24 个观测点。按 **Ctrl+K** 或 **⌘K** 可搜索工具、切换视图或复制飞书日报。
+| 使用形态 | 适合场景 | 入口文档 |
+|---|---|---|
+| **Web 主监控台** | 跨平台完整值守、趋势、雷达与手动校准 | 上方两行命令即开 |
+| **Windows 托盘 Mini HUD** | 后台常驻、桌面一眼速览、独立 `--app` 窗口 | [ops §5](docs/operations.md#5-windows-托盘-mini-hud-与独立桌面窗口) |
+| **CLI / MCP / 飞书晚报** | 自动化接入 PAIOS 调度、定时推送与离线测试 | [docs/operations.md](docs/operations.md) |
 
-macOS 或 Linux 可执行 `PYTHONPATH=src python3 -B -m quotapilot serve`。如需安装到已有 Python 环境，执行 `python -m pip install --no-index --no-build-isolation .`，之后可以直接调用 `quotapilot`。仓内的 PEP 517 构建后端可离线生成纯 Python wheel。
+---
 
-## 分账和体检
+## 非目标与已知限制
 
-| 账本 | 账户类型 | 计算口径 |
-| --- | --- | --- |
-| 订阅额度 | `subscription` | 分池看账期、用量和有效读数，不叠加 5 小时窗与周窗 |
-| API 资金 | `api_cash`、`expiring_grant` | 现金和赠金分列，同类同币种才求和 |
-| 本地安全阀 | `local_guardrail` | 各工具单独计轮次，北京时间零点换日 |
+- **不是代理或账号池切换器**：不转发模型请求，不管理或轮换多账号 OAuth 凭证。
+- **不保证前端等于后端幂等**：`localStorage` 演练与 UI 提示仅作观测，防重复提交与核销以真实回执及 KEEP 日志为准。
+- **外部格式依赖**：供应商 CLI/API 响应或公开重置页可能随上游变更，实际计费与重置资格始终以官方账号为准。
 
-采集超时、读数缺失、过期或超出校准有效期时，状态为 `stale_unknown`。有余额但没有额度上限时，可展示余额，百分比仍未知。重置雷达会列出未来 24 小时内的预告和重置卡。额度未知时只提示核实，额度有效时才推荐冲刺待办。实际重置资格以个人账号为准。
+## 深入文档与许可
 
-## 离线核对重置时间
-
-设置 `PYTHONPATH=src` 后，可在 Python 中直接换算公告时间。以下用合成的 Tibo 重置窗口演示，起止时间均为示例。
-
-```python
-from quotapilot.reset_radar import convert_reset_time_to_bj
-
-start = convert_reset_time_to_bj("2026-12-26 10:00 PST")
-end = convert_reset_time_to_bj("2026-12-26 19:00 UTC")
-print(start["comparison"])
-# 2026-12-26 10:00:00 PST / 2026-12-26 11:00:00 PDT / 2026-12-26 18:00:00 UTC → 2026-12-27 02:00:00 北京时间
-print(start["bj_text"], end["bj_text"])
-# 2026-12-27 02:00:00 2026-12-27 03:00:00
-```
-
-`bj_iso` 和 `utc_iso` 带显式偏移。`source_tz` 保留来源标识，`resolved_tz` 给出 `PT` 实际采用的 `PST` 或 `PDT`。对照行中的两种太平洋时间分别按 UTC−8 和 UTC−7 表示同一时刻。`PT` 采用现行美国规则，3 月第二个周日 02 时跳到 03 时，11 月第一个周日 02 时回到 01 时。遇到不存在或重复的时间会抛出 `ValueError`，请核对原公告的偏移。
-
-也接受 `UTC`、`GMT`、`Z`、带偏移的 ISO 8601 时间和 Unix 时间戳（绝对值大于 `10**11` 按毫秒，否则按秒）。`BJ`、`BJT`、`CST` 均按北京时间解释。若公告中的 `CST` 指北美中部标准时间，请写明 `-06:00`。无时区的日期时间会被拒绝。此函数不读取本机配置，也不改变雷达的解析方式。
-
-## 本机配置与数据
-
-1. 首次配置可执行 `Copy-Item -LiteralPath config.example.json -Destination config.local.json`，已有本地配置时请直接编辑。也可以在子命令前后传 `--config path/to/config.local.json`。修改配置后重启服务。
-2. 先核对需要的来源、监控池、上限和币种，停用不需要的项。密钥、收件人及 Webhook 地址通过环境变量传入。只有本地配置可声明命令、文件路径、环境变量名及外部接口。界面编辑会保存到 `data/state.json`，同 ID 的编辑结果优先于配置文件。
-3. 默认 `external=false`，允许读取已指定的本地 JSON 摘要。显式开启后才会调用外部 CLI 和网络服务。服务只绑定回环地址，检查 Host 与 Origin，默认信任本机进程。请勿公开转发。使用本地配置时启动后立即采集，之后每 600 秒刷新一次，传 `--interval 0` 可关闭后台采集。只读示例默认等待手动刷新。
-4. 同一配置目录共享 `data/`。`state.json` 保存当前状态，`snapshots.jsonl` 记录规范化观测，`reservations.jsonl` 记录在途占额与核销，`events.jsonl` 记录投递结果。不归档助手原文或命令输出。这些是明文文件，请放在本机私有目录，多套配置用不同目录。备份前先停写，再一起备份本地配置和数据。
-
-## 常用命令
-
-```powershell
-python -B -m quotapilot ingest codex "剩余 62%，2 小时 30 分后重置"
-python -B -m quotapilot check
-python -B -m quotapilot recommend --task-type coding --privacy private --estimate 5 --unit "%"
-python -B -m quotapilot radar --dry-run
-python -B -m quotapilot digest --dry-run
-python -B -m quotapilot digest --urgent --dry-run
-python -B -m quotapilot mcp
-```
-
-`check` 采集并归档。`radar` 根据配置更新公开预告并预览加急消息。`digest` 默认读当前状态，可加 `--refresh` 先采集。`--dry-run` 只控制投递，已启用的采集器仍可能访问只读接口。单源失败时请看各池的 `status` 和 `error`。投递失败退出码为 1，输入或权限错误为 2。
-
-## 晚报与加急提醒
-
-在 `notifications` 中选择 `lark_cli` 或 `webhook`，填好环境变量名后先预览。正式投递同时需要 `external=true` 和明确发送指令。`digest --send` 发送当天晚报，`radar --send` 发送当前紧急事件，`serve --send-urgent` 在后台采集发现紧急窗口时发送。按北京时间日期或事件 ID 对成功投递去重。网络超时后重新投递前，请先确认远端是否已收到。
-
-Windows 下执行 `.\scripts\install-nightly-task.ps1 -DryRun` 预演安装。去掉 `-DryRun` 会注册每天宿主本地时间 21:30 的任务，默认只采集和预览。安装时另传 `-Send` 才会启用真实投递。可用 `-At 20:30` 调整时间。先用 `-Uninstall -DryRun` 预演卸载，再用 `-Uninstall` 删除任务。任务使用仓库根目录配置和执行账户可见的环境变量。
-
-## Windows 托盘 Mini HUD 与独立桌面窗口
-
-不想常驻浏览器标签页时，可启动零第三方依赖的 PowerShell 5.1 系统托盘伴侣：
-
-```powershell
-powershell.exe -STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File .\scripts\tray.ps1 -Port 8765
-```
-
-- **托盘图标**用青色表示健康或富余，橙色表示紧急冲刺，靛蓝表示即将续费，红色表示偏紧或离线，其他状态显示灰色。鼠标悬停可查看各家剩余额度摘要。
-- **左键单击托盘图标**打开 Mini HUD，查看重置预告、主力池进度条与倒计时、本地安全阀与待校准汇总。色条表示剩余额度，竖标表示剩余账期。点击「刷新」可异步更新，点击外部或按 `Esc` 收起。
-- 在托盘右键菜单点**「打开独立配额台窗口」**，或在悬浮卡点**「打开配额台」**，会自动用 Chrome / Edge 的 `--app=http://127.0.0.1:8765 --window-size=1360,880` 打开无地址栏独立窗口。也可在浏览器菜单选择“安装为应用”或创建同名桌面快捷方式并固定到任务栏。
-- **登录自启提示**：若后端服务已由 Windows 计划任务或其他方式托管，启动托盘时加上 `-NoSpawnServer`（避免重复拉起或退出时误停服务）；通过计划任务启动时务必带上 `-STA`。
-
-## 离线复验
-
-```powershell
-$env:PYTHONPATH = "src"
-python -B -m unittest discover -s tests -p "test_*.py" -v
-```
-
-测试使用临时目录、真实子进程、回环 HTTP 服务、MCP 标准输入输出和并发文件锁。卫生守卫需要 Git。无需真实模型账号、付费调用或飞书收件人。真实供应商响应和当前计费条款需另行核实。
+- [产品设计边界（DESIGN.md）](DESIGN.md) · [运维与命令手册（docs/operations.md）](docs/operations.md) · [采集器说明（docs/adapters.md）](docs/adapters.md) · [PAIOS 契约（docs/paios-contract.md）](docs/paios-contract.md)
+- 基于 [MIT License](LICENSE) 开源。
