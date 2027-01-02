@@ -288,7 +288,7 @@ def build_reset_alert_card(notices: list[dict[str, Any]], *, test_mode: bool = F
         lines.append("🟠 **官方重置预告（建议提前用完旧额度）**")
         for n in upcoming_items:
             when = (n.get("at") or "")[:16].replace("T", " ")
-            when_str = f" · `{when}`" if when else ""
+            when_str = f" · {when}" if when else ""
             link = f" · [查看详情]({n['url']})" if n.get("url") else ""
             lines.append(f"• **[{n['feed']}]** {n['title']}{when_str}{link}")
         if confirmed_items:
@@ -297,7 +297,7 @@ def build_reset_alert_card(notices: list[dict[str, Any]], *, test_mode: bool = F
         lines.append("🟢 **已确认额度重置（新额度已回血）**")
         for n in confirmed_items:
             when = (n.get("at") or "")[:16].replace("T", " ")
-            when_str = f" · `{when}`" if when else ""
+            when_str = f" · {when}" if when else ""
             scope_str = f"\n  ↳ 范围：{n['scope']}" if n.get("scope") else ""
             link = f" · [查看详情]({n['url']})" if n.get("url") else ""
             lines.append(f"• **[{n['feed']}]** {n['title']}{when_str}{link}{scope_str}")
